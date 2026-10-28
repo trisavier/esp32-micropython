@@ -1,0 +1,58 @@
+"""Cau hinh mau cho ESP32 + AS608 + RC522 + LCD 1602 + MQTT.
+
+Sao chep file nay thanh config.py, sau do dien thong tin that tren may cua ban.
+Khong commit config.py vi file do chua mat khau Wi-Fi/MQTT.
+"""
+
+# Wi-Fi
+WIFI_SSID = "YOUR_WIFI_NAME"
+WIFI_PASSWORD = "YOUR_WIFI_PASSWORD"
+WIFI_TIMEOUT_SECONDS = 15
+
+# MQTT: thay 192.x.x.x bang IP may tinh/Raspberry Pi chay Mosquitto.
+MQTT_HOST = "192.x.x.x"
+MQTT_PORT = 1883
+MQTT_USER = None
+MQTT_PASSWORD = None
+MQTT_KEEPALIVE = 60
+MQTT_TOPIC_PREFIX = "esp32/access"
+
+# De None de tao ID tu MAC/unique ID cua ESP32.
+DEVICE_ID = None
+
+# Bat/tat tung cam bien.
+ENABLE_FINGERPRINT = True
+ENABLE_RFID = True
+
+# AS608 - UART2 cua ESP32 DevKit thong dung.
+AS608_UART_ID = 2
+AS608_BAUDRATE = 57600
+AS608_TX_PIN = 17
+AS608_RX_PIN = 16
+AS608_PASSWORD = 0x00000000
+AS608_SEARCH_CAPACITY = 300
+FINGER_SCAN_INTERVAL_MS = 250
+ENROLL_TIMEOUT_SECONDS = 45
+
+# RC522 - VSPI cua ESP32 DevKit thong dung.
+RFID_SPI_ID = 2
+RFID_SPI_BAUDRATE = 1_000_000
+RFID_SCK_PIN = 18
+RFID_MOSI_PIN = 23
+RFID_MISO_PIN = 19
+RFID_CS_PIN = 5
+RFID_RST_PIN = 4
+
+# LCD 1602 I2C.
+ENABLE_LCD = True
+LCD_SDA_PIN = 21
+LCD_SCL_PIN = 22
+LCD_I2C_ADDRESS = 0x27
+LCD_I2C_FREQUENCY = 100_000
+
+# LED bao ket qua diem danh.
+ENABLE_STATUS_LEDS = True
+GREEN_LED_PIN = 25
+RED_LED_PIN = 26
+LED_ACTIVE_HIGH = True
+LED_RESULT_DURATION_MS = 1500

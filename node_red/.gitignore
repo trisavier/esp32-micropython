@@ -1,0 +1,9 @@
+# Du lieu runtime do Node-RED tu sinh.
+.config.*
+context/
+lib/
+node_modules/
+package.json
+package-lock.json
+flows_cred.json
+.*.backup

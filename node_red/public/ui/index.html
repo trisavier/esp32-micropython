@@ -1,0 +1,1355 @@
+<!doctype html>
+<html lang="vi">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Hệ thống Quản lý Điểm danh - ESP32 RFID & Vân tay</title>
+    <style>
+        :root {
+            --bg-page: #f1f5f9;
+            --surface: #ffffff;
+            --surface-hover: #f8fafc;
+            --border-color: #e2e8f0;
+            --border-focus: #3b82f6;
+
+            --text-title: #0f172a;
+            --text-body: #334155;
+            --text-muted: #64748b;
+
+            --primary: #2563eb;
+            --primary-hover: #1d4ed8;
+            --primary-bg: #eff6ff;
+            --primary-border: #bfdbfe;
+
+            --success: #16a34a;
+            --success-bg: #f0fdf4;
+            --success-border: #bbf7d0;
+            --success-text: #15803d;
+
+            --danger: #dc2626;
+            --danger-hover: #b91c1c;
+            --danger-bg: #fef2f2;
+            --danger-border: #fecaca;
+            --danger-text: #b91c1c;
+
+            --warning: #d97706;
+            --warning-bg: #fffbeb;
+            --warning-border: #fde68a;
+            --warning-text: #b45309;
+
+            --indigo: #4f46e5;
+            --indigo-bg: #eef2ff;
+            --indigo-border: #c7d2fe;
+            --indigo-text: #4338ca;
+
+            --radius-sm: 8px;
+            --radius-md: 12px;
+            --radius-card: 16px;
+            --radius-full: 9999px;
+
+            --shadow-card: 0 4px 16px -2px rgba(15, 23, 42, 0.05), 0 2px 6px -1px rgba(15, 23, 42, 0.03);
+            --shadow-hover: 0 10px 24px -4px rgba(15, 23, 42, 0.08);
+        }
+
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+
+        body {
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            background-color: var(--bg-page);
+            color: var(--text-body);
+            line-height: 1.5;
+            -webkit-font-smoothing: antialiased;
+        }
+
+        /* Header */
+        header {
+            background: linear-gradient(135deg, #091e3a 0%, #163666 45%, #1d4ed8 100%);
+            color: #ffffff;
+            padding: 30px 20px 38px;
+            box-shadow: 0 4px 20px rgba(15, 23, 42, 0.12);
+        }
+
+        .header-content {
+            max-width: 1240px;
+            margin: 0 auto;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 20px;
+            flex-wrap: wrap;
+        }
+
+        .header-left .tag {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            background: rgba(255, 255, 255, 0.15);
+            backdrop-filter: blur(8px);
+            padding: 4px 12px;
+            border-radius: var(--radius-full);
+            font-size: 11.5px;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.06em;
+            margin-bottom: 8px;
+            border: 1px solid rgba(255, 255, 255, 0.2);
+        }
+
+        header h1 {
+            font-size: clamp(22px, 3.2vw, 30px);
+            font-weight: 800;
+            letter-spacing: -0.02em;
+            color: #ffffff;
+            line-height: 1.25;
+            margin-bottom: 4px;
+        }
+
+        header p {
+            font-size: 14px;
+            color: #cbd5e1;
+            font-weight: 400;
+        }
+
+        .header-clock {
+            background: rgba(255, 255, 255, 0.1);
+            border: 1px solid rgba(255, 255, 255, 0.2);
+            padding: 10px 18px;
+            border-radius: var(--radius-md);
+            font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+            font-size: 14px;
+            font-weight: 600;
+            color: #ffffff;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        /* Container */
+        main {
+            max-width: 1240px;
+            margin: -20px auto 48px;
+            padding: 0 16px;
+        }
+
+        /* Cards Base */
+        .card {
+            background: var(--surface);
+            border: 1px solid var(--border-color);
+            border-radius: var(--radius-card);
+            box-shadow: var(--shadow-card);
+            padding: 22px;
+            transition: box-shadow 0.2s ease, border-color 0.2s ease;
+        }
+
+        .card:hover {
+            box-shadow: var(--shadow-hover);
+        }
+
+        /* Status Bar (3 cards) */
+        .statusbar {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 16px;
+            margin-bottom: 20px;
+        }
+
+        .stat-card {
+            display: flex;
+            align-items: center;
+            gap: 16px;
+            padding: 18px 22px;
+            position: relative;
+            overflow: hidden;
+        }
+
+        .stat-card::before {
+            content: '';
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 4px;
+            height: 100%;
+            background: transparent;
+        }
+
+        .stat-card.stat-conn::before { background: var(--success); }
+        .stat-card.stat-dev::before { background: var(--primary); }
+        .stat-card.stat-users::before { background: var(--indigo); }
+
+        .stat-icon {
+            width: 46px;
+            height: 46px;
+            border-radius: var(--radius-md);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            flex-shrink: 0;
+        }
+
+        .stat-icon.green { background: var(--success-bg); color: var(--success); }
+        .stat-icon.blue { background: var(--primary-bg); color: var(--primary); }
+        .stat-icon.indigo { background: var(--indigo-bg); color: var(--indigo); }
+
+        .stat-info {
+            flex: 1;
+            min-width: 0;
+        }
+
+        .stat-label {
+            display: block;
+            font-size: 11.5px;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            color: var(--text-muted);
+            margin-bottom: 4px;
+        }
+
+        .stat-val {
+            font-size: 20px;
+            font-weight: 700;
+            color: var(--text-title);
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
+        /* Main Grid (2 columns: 340px vs 1fr) */
+        .grid {
+            display: grid;
+            grid-template-columns: 340px 1fr;
+            gap: 20px;
+            align-items: start;
+            margin-bottom: 20px;
+        }
+
+        /* Card Header */
+        .card-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            margin-bottom: 18px;
+            padding-bottom: 12px;
+            border-bottom: 1px solid #f1f5f9;
+        }
+
+        .card-header-left {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        .card-header h2 {
+            font-size: 17px;
+            font-weight: 700;
+            color: var(--text-title);
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .badge-count {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            background: var(--primary-bg);
+            color: var(--primary);
+            font-size: 12px;
+            font-weight: 700;
+            padding: 2px 8px;
+            border-radius: var(--radius-full);
+            border: 1px solid var(--primary-border);
+        }
+
+        /* Form */
+        .form-group {
+            margin-bottom: 14px;
+        }
+
+        label {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            font-size: 13px;
+            font-weight: 600;
+            color: var(--text-title);
+            margin-bottom: 6px;
+        }
+
+        .input-wrap {
+            position: relative;
+        }
+
+        input[type="text"] {
+            width: 100%;
+            padding: 10px 14px;
+            border: 1px solid #cbd5e1;
+            border-radius: var(--radius-sm);
+            font-size: 14px;
+            color: var(--text-title);
+            background: #ffffff;
+            outline: none;
+            transition: all 0.2s ease;
+        }
+
+        input[type="text"]:focus {
+            border-color: var(--border-focus);
+            box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.15);
+        }
+
+
+
+        /* Buttons */
+        button {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 6px;
+            font-family: inherit;
+            font-size: 13px;
+            font-weight: 600;
+            border: 1px solid transparent;
+            border-radius: var(--radius-sm);
+            padding: 7px 11px;
+            cursor: pointer;
+            transition: all 0.15s ease-in-out;
+            white-space: nowrap;
+        }
+
+        button:active {
+            transform: scale(0.98);
+        }
+
+        button:disabled {
+            opacity: 0.55;
+            cursor: not-allowed;
+            transform: none;
+        }
+
+        .btn-primary {
+            width: 100%;
+            padding: 11px 16px;
+            font-size: 14.5px;
+            background: var(--primary);
+            color: #ffffff;
+            box-shadow: 0 2px 6px rgba(37, 99, 235, 0.25);
+        }
+
+        .btn-primary:hover:not(:disabled) {
+            background: var(--primary-hover);
+        }
+
+        .btn-rfid {
+            background: var(--warning-bg);
+            color: var(--warning-text);
+            border-color: var(--warning-border);
+        }
+
+        .btn-rfid:hover {
+            background: #fef3c7;
+        }
+
+        .btn-toggle {
+            background: var(--indigo-bg);
+            color: var(--indigo-text);
+            border-color: var(--indigo-border);
+        }
+
+        .btn-toggle:hover {
+            background: #e0e7ff;
+        }
+
+        .btn-danger {
+            background: var(--danger-bg);
+            color: var(--danger-text);
+            border-color: var(--danger-border);
+        }
+
+        .btn-danger:hover {
+            background: #fee2e2;
+        }
+
+        .btn-clear {
+            background: var(--danger-bg);
+            color: var(--danger-text);
+            border-color: var(--danger-border);
+            padding: 6px 12px;
+            font-size: 12.5px;
+        }
+
+        .btn-clear:hover {
+            background: #fee2e2;
+        }
+
+        /* Notice Box */
+        .notice {
+            margin-top: 14px;
+            padding: 12px 14px;
+            border-radius: var(--radius-sm);
+            font-size: 13px;
+            line-height: 1.45;
+            min-height: 44px;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            background: var(--primary-bg);
+            color: #1e40af;
+            border: 1px solid var(--primary-border);
+            transition: all 0.2s ease;
+        }
+
+        .notice.success {
+            background: var(--success-bg);
+            color: var(--success-text);
+            border-color: var(--success-border);
+        }
+
+        .notice.error {
+            background: var(--danger-bg);
+            color: var(--danger-text);
+            border-color: var(--danger-border);
+        }
+
+        .notice.warning {
+            background: var(--warning-bg);
+            color: var(--warning-text);
+            border-color: var(--warning-border);
+        }
+
+        /* Search input inside card header */
+        .search-box {
+            position: relative;
+            max-width: 200px;
+        }
+
+        .search-box input {
+            padding: 5px 10px 5px 28px;
+            font-size: 12.5px;
+            border: 1px solid #cbd5e1;
+            border-radius: var(--radius-sm);
+            outline: none;
+            width: 100%;
+        }
+
+        .search-box input:focus {
+            border-color: var(--border-focus);
+        }
+
+        .search-box svg {
+            position: absolute;
+            left: 8px;
+            top: 50%;
+            transform: translateY(-50%);
+            color: var(--text-muted);
+            pointer-events: none;
+        }
+
+        /* Table Structure */
+        .table-wrap {
+            width: 100%;
+            overflow-x: auto;
+            border-radius: var(--radius-sm);
+            background: #ffffff;
+        }
+
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            text-align: left;
+            font-size: 13px;
+        }
+
+        th {
+            background: #f8fafc;
+            color: var(--text-muted);
+            font-size: 11px;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            padding: 9px 12px;
+            border-bottom: 1px solid var(--border-color);
+            white-space: nowrap;
+        }
+
+        td {
+            padding: 10px 12px;
+            border-bottom: 1px solid #f1f5f9;
+            color: var(--text-body);
+            vertical-align: middle;
+            font-size: 12.5px;
+        }
+
+        tbody tr:last-child td {
+            border-bottom: none;
+        }
+
+        tbody tr:hover {
+            background-color: var(--surface-hover);
+        }
+
+        .code-pill {
+            font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+            background: #f1f5f9;
+            padding: 2px 7px;
+            border-radius: 6px;
+            font-size: 11.5px;
+            color: #1e293b;
+            border: 1px solid #e2e8f0;
+            white-space: nowrap;
+        }
+
+        .code-pill.rfid-val {
+            background: #fffbeb;
+            color: #92400e;
+            border-color: #fde68a;
+            font-weight: 600;
+        }
+
+        .actions {
+            display: flex;
+            gap: 6px;
+            align-items: center;
+        }
+
+        /* Badges / Pills */
+        .pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            padding: 3px 9px;
+            border-radius: var(--radius-full);
+            font-size: 11.5px;
+            font-weight: 700;
+            white-space: nowrap;
+        }
+
+        .dot {
+            width: 7px;
+            height: 7px;
+            border-radius: 50%;
+            background: currentColor;
+        }
+
+        .dot.pulse {
+            animation: pulse-dot 1.8s infinite;
+        }
+
+        @keyframes pulse-dot {
+            0%, 100% { opacity: 1; transform: scale(1); }
+            50% { opacity: 0.4; transform: scale(0.85); }
+        }
+
+        .pill-online {
+            background: var(--success-bg);
+            color: var(--success-text);
+            border: 1px solid var(--success-border);
+        }
+
+        .pill-offline {
+            background: var(--danger-bg);
+            color: var(--danger-text);
+            border: 1px solid var(--danger-border);
+        }
+
+        .pill-vao {
+            background: var(--success-bg);
+            color: var(--success-text);
+            border: 1px solid var(--success-border);
+        }
+
+        .pill-ra {
+            background: #dbeafe;
+            color: #1d4ed8;
+            border: 1px solid #bfdbfe;
+        }
+
+        /* Latest Attendance Banner */
+        .latest-banner {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            background: var(--success-bg);
+            border: 1px solid var(--success-border);
+            border-left: 4px solid var(--success);
+            border-radius: var(--radius-sm);
+            padding: 12px 16px;
+            margin-bottom: 16px;
+            color: #14532d;
+            font-size: 13.5px;
+            box-shadow: 0 1px 3px rgba(0, 0, 0, 0.03);
+        }
+
+        .latest-icon {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: var(--success);
+            flex-shrink: 0;
+        }
+
+        .empty-cell {
+            text-align: center;
+            color: var(--text-muted);
+            padding: 30px 16px !important;
+            font-style: italic;
+            background: #ffffff;
+        }
+
+        /* ---------------------------------------------------- */
+        /* SPLIT ATTENDANCE: 1 BÊN VÀO - 1 BÊN RA                */
+        /* ---------------------------------------------------- */
+        .attendance-split-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 18px;
+            align-items: start;
+        }
+
+        .attendance-subcard {
+            border-radius: var(--radius-md);
+            overflow: hidden;
+            background: #ffffff;
+            box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+        }
+
+        .attendance-subcard.subcard-vao {
+            border: 1px solid var(--success-border);
+        }
+
+        .attendance-subcard.subcard-ra {
+            border: 1px solid var(--primary-border);
+        }
+
+        .subcard-header {
+            padding: 11px 16px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            font-weight: 700;
+            font-size: 13.5px;
+        }
+
+        .subcard-vao .subcard-header {
+            background: #f0fdf4;
+            border-bottom: 1px solid var(--success-border);
+            color: var(--success-text);
+        }
+
+        .subcard-ra .subcard-header {
+            background: #eff6ff;
+            border-bottom: 1px solid var(--primary-border);
+            color: #1d4ed8;
+        }
+
+        .subcard-header-title {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .count-pill {
+            display: inline-flex;
+            align-items: center;
+            padding: 2px 9px;
+            border-radius: var(--radius-full);
+            font-size: 11.5px;
+            font-weight: 700;
+        }
+
+        .subcard-vao .count-pill {
+            background: #dcfce7;
+            color: #15803d;
+            border: 1px solid #86efac;
+        }
+
+        .subcard-ra .count-pill {
+            background: #dbeafe;
+            color: #1d4ed8;
+            border: 1px solid #93c5fd;
+        }
+
+        /* Responsive */
+        @media (max-width: 992px) {
+            .grid {
+                grid-template-columns: 1fr;
+            }
+            .statusbar {
+                grid-template-columns: 1fr;
+            }
+            .attendance-split-grid {
+                grid-template-columns: 1fr;
+            }
+            .header-content {
+                flex-direction: column;
+                align-items: flex-start;
+            }
+            .header-clock {
+                align-self: flex-start;
+            }
+        }
+    </style>
+</head>
+<body>
+
+<header>
+    <div class="header-content">
+        <div class="header-left">
+            <span class="tag">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+                    <circle cx="12" cy="12" r="10"></circle>
+                    <path d="m9 12 2 2 4-4"></path>
+                </svg>
+                Hệ thống IoT Access Control
+            </span>
+            <h1>Quản lý điểm danh</h1>
+            <p>ESP32 · AS608 · RC522 · LCD 1602 · MQTT · Node-RED</p>
+        </div>
+        <div class="header-clock" id="liveClock">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <circle cx="12" cy="12" r="10"></circle>
+                <polyline points="12 6 12 12 16 14"></polyline>
+            </svg>
+            <span id="clockText">--:--:--</span>
+        </div>
+    </div>
+</header>
+
+<main>
+    <!-- Thanh trạng thái (3 cards) -->
+    <section class="statusbar">
+        <div class="card stat-card stat-conn">
+            <div class="stat-icon green">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <rect x="2" y="2" width="20" height="8" rx="2" ry="2"></rect>
+                    <rect x="2" y="14" width="20" height="8" rx="2" ry="2"></rect>
+                    <line x1="6" y1="6" x2="6.01" y2="6"></line>
+                    <line x1="6" y1="18" x2="6.01" y2="18"></line>
+                </svg>
+            </div>
+            <div class="stat-info">
+                <span class="stat-label">Trạng thái ESP32</span>
+                <div id="deviceState"><span class="pill pill-offline"><span class="dot"></span>Đang kiểm tra…</span></div>
+            </div>
+        </div>
+
+        <div class="card stat-card stat-dev">
+            <div class="stat-icon blue">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <rect x="4" y="4" width="16" height="16" rx="2" ry="2"></rect>
+                    <rect x="9" y="9" width="6" height="6"></rect>
+                    <line x1="9" y1="1" x2="9" y2="4"></line>
+                    <line x1="15" y1="1" x2="15" y2="4"></line>
+                    <line x1="9" y1="20" x2="9" y2="23"></line>
+                    <line x1="15" y1="20" x2="15" y2="23"></line>
+                    <line x1="20" y1="9" x2="23" y2="9"></line>
+                    <line x1="20" y1="14" x2="23" y2="14"></line>
+                    <line x1="1" y1="9" x2="4" y2="9"></line>
+                    <line x1="1" y1="14" x2="4" y2="14"></line>
+                </svg>
+            </div>
+            <div class="stat-info">
+                <span class="stat-label">Thiết bị (Device ID)</span>
+                <strong class="stat-val" id="deviceId">Chưa phát hiện</strong>
+            </div>
+        </div>
+
+        <div class="card stat-card stat-users">
+            <div class="stat-icon indigo">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path>
+                    <circle cx="9" cy="7" r="4"></circle>
+                    <path d="M23 21v-2a4 4 0 0 0-3-3.87"></path>
+                    <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
+                </svg>
+            </div>
+            <div class="stat-info">
+                <span class="stat-label">Tổng nhân viên</span>
+                <strong class="stat-val" id="employeeCount">0</strong>
+            </div>
+        </div>
+    </section>
+
+    <!-- Khu vực quản lý chính (2 cột) -->
+    <section class="grid">
+        <!-- Cột trái: Form Thêm vân tay mới -->
+        <div class="card">
+            <div class="card-header">
+                <h2>
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M12 11c0 3.517-1.009 6.799-2.753 9.571m-3.44-2.04A17.925 17.925 0 0 1 5 11c0-3.866 3.134-7 7-7s7 3.134 7 7c0 2.053-.594 3.965-1.616 5.58"></path>
+                        <path d="M12 7c-2.21 0-4 1.79-4 4 0 2.22.84 4.24 2.21 5.75"></path>
+                        <path d="M12 14c1.1 0 2-.9 2-2 0-.82-.5-1.52-1.22-1.83"></path>
+                    </svg>
+                    Thêm vân tay mới
+                </h2>
+            </div>
+
+            <form id="enrollForm">
+                <div class="form-group">
+                    <label for="employeeId">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <rect x="3" y="4" width="18" height="16" rx="2"></rect>
+                            <line x1="7" y1="8" x2="17" y2="8"></line>
+                            <line x1="7" y1="12" x2="13" y2="12"></line>
+                        </svg>
+                        Mã nhân viên
+                    </label>
+                    <div class="input-wrap">
+                        <input id="employeeId" type="text" maxlength="32" placeholder="Ví dụ: NV001" required autocomplete="off">
+                    </div>
+                </div>
+
+                <div class="form-group">
+                    <label for="employeeName">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
+                            <circle cx="12" cy="7" r="4"></circle>
+                        </svg>
+                        Họ và tên
+                    </label>
+                    <div class="input-wrap">
+                        <input id="employeeName" type="text" maxlength="64" placeholder="Nguyễn Văn An" required autocomplete="off">
+                    </div>
+                </div>
+
+                <button class="btn-primary" id="enrollButton" type="submit">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+                        <line x1="12" y1="5" x2="12" y2="19"></line>
+                        <line x1="5" y1="12" x2="19" y2="12"></line>
+                    </svg>
+                    Bắt đầu đăng ký
+                </button>
+            </form>
+
+            <div class="notice" id="enrollStatus">Sẵn sàng nhận lệnh.</div>
+        </div>
+
+        <!-- Cột phải: Danh sách nhân viên -->
+        <div class="card">
+            <div class="card-header">
+                <div class="card-header-left">
+                    <h2>
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path>
+                            <circle cx="9" cy="7" r="4"></circle>
+                            <path d="M22 21v-2a4 4 0 0 0-3-3.87"></path>
+                            <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
+                        </svg>
+                        Danh sách nhân viên
+                    </h2>
+                    <span class="badge-count" id="employeeCountBadge">0</span>
+                </div>
+                <div class="search-box">
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+                        <circle cx="11" cy="11" r="8"></circle>
+                        <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+                    </svg>
+                    <input type="text" id="employeeSearch" placeholder="Tìm nhân viên..." oninput="filterEmployees()">
+                </div>
+            </div>
+
+            <div class="table-wrap">
+                <table>
+                    <thead>
+                        <tr>
+                            <th style="width: 15%;">Mã NV</th>
+                            <th style="width: 25%;">Họ tên</th>
+                            <th style="width: 14%;">Finger ID</th>
+                            <th style="width: 18%;">RFID UID</th>
+                            <th style="width: 12%;">Trạng thái</th>
+                            <th style="width: 16%; text-align: right;">Quản lý</th>
+                        </tr>
+                    </thead>
+                    <tbody id="employeeRows">
+                        <tr><td colspan="6" class="empty-cell">Đang tải danh sách nhân viên…</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </section>
+
+    <!-- Khu vực Lịch sử điểm danh trong ngày: CHIA THÀNH 2 BÊN VÀO & RA -->
+    <section class="card">
+        <div class="card-header">
+            <div class="card-header-left">
+                <h2>
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <circle cx="12" cy="12" r="10"></circle>
+                        <polyline points="12 6 12 12 16 14"></polyline>
+                    </svg>
+                    Lịch sử điểm danh trong ngày
+                </h2>
+                <span class="badge-count" id="attendanceCountBadge">0 lượt</span>
+            </div>
+            <button class="btn-clear" type="button" onclick="clearAttendance()">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <polyline points="3 6 5 6 21 6"></polyline>
+                    <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
+                </svg>
+                Xóa lịch sử
+            </button>
+        </div>
+
+        <!-- Banner lần điểm danh gần nhất -->
+        <div id="latestAttendance"></div>
+
+        <!-- Bố cục chia 2 bên: Bên Trái LƯỢT VÀO - Bên Phải LƯỢT RA -->
+        <div class="attendance-split-grid">
+            <!-- BẢNG LƯỢT VÀO (CHECK-IN) -->
+            <div class="attendance-subcard subcard-vao">
+                <div class="subcard-header">
+                    <div class="subcard-header-title">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+                            <path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"></path>
+                            <polyline points="10 17 15 12 10 7"></polyline>
+                            <line x1="15" y1="12" x2="3" y2="12"></line>
+                        </svg>
+                        <span>DANH SÁCH LƯỢT VÀO</span>
+                    </div>
+                    <span class="count-pill" id="inCountBadge">0 lượt</span>
+                </div>
+                <div class="table-wrap">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th style="width: 25%;">Thời gian</th>
+                                <th style="width: 15%;">Mã NV</th>
+                                <th style="width: 25%;">Họ tên</th>
+                                <th style="width: 20%;">Phương thức</th>
+                                <th style="width: 15%;">Xác thực</th>
+                            </tr>
+                        </thead>
+                        <tbody id="inAttendanceRows">
+                            <tr><td colspan="5" class="empty-cell">Chưa có lượt VÀO</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <!-- BẢNG LƯỢT RA (CHECK-OUT) -->
+            <div class="attendance-subcard subcard-ra">
+                <div class="subcard-header">
+                    <div class="subcard-header-title">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+                            <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path>
+                            <polyline points="16 17 21 12 16 7"></polyline>
+                            <line x1="21" y1="12" x2="9" y2="12"></line>
+                        </svg>
+                        <span>DANH SÁCH LƯỢT RA</span>
+                    </div>
+                    <span class="count-pill" id="outCountBadge">0 lượt</span>
+                </div>
+                <div class="table-wrap">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th style="width: 25%;">Thời gian</th>
+                                <th style="width: 15%;">Mã NV</th>
+                                <th style="width: 25%;">Họ tên</th>
+                                <th style="width: 20%;">Phương thức</th>
+                                <th style="width: 15%;">Xác thực</th>
+                            </tr>
+                        </thead>
+                        <tbody id="outAttendanceRows">
+                            <tr><td colspan="5" class="empty-cell">Chưa có lượt RA</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </section>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+
+let allEmployees = [];
+let allAttendance = [];
+
+// Đồng hồ thời gian thực ở header
+function updateClock() {
+    const now = new Date();
+    $('clockText').textContent = now.toLocaleTimeString('vi-VN', { hour12: false });
+}
+setInterval(updateClock, 1000);
+updateClock();
+
+/**
+ * Hàm chống XSS an toàn
+ */
+function escapeHtml(value) {
+    return String(value ?? '').replace(/[&<>'"]/g, c => ({
+        '&': '&amp;',
+        '<': '&lt;',
+        '>': '&gt;',
+        "'": '&#39;',
+        '"': '&quot;'
+    }[c]));
+}
+
+/**
+ * Hàm dùng chung gọi API bằng fetch()
+ */
+async function request(url, options = {}) {
+    const config = {
+        headers: {
+            'Content-Type': 'application/json',
+            'Accept': 'application/json'
+        },
+        ...options
+    };
+
+    const response = await fetch(url, config);
+    const body = await response.json().catch(() => ({}));
+
+    if (!response.ok) {
+        throw new Error(body.error || body.message || `Lỗi HTTP ${response.status}`);
+    }
+    return body;
+}
+
+/**
+ * Lọc danh sách nhân viên phía Client
+ */
+function filterEmployees() {
+    const term = ($('employeeSearch').value || '').trim().toLowerCase();
+    if (!term) {
+        renderEmployeeTable(allEmployees);
+        return;
+    }
+    const filtered = allEmployees.filter(p =>
+        String(p.employee_id || '').toLowerCase().includes(term) ||
+        String(p.name || '').toLowerCase().includes(term) ||
+        String(p.rfid_uid || '').toLowerCase().includes(term)
+    );
+    renderEmployeeTable(filtered);
+}
+
+/**
+ * Render bảng nhân viên
+ */
+function renderEmployeeTable(employees) {
+    if (!employees || !employees.length) {
+        $('employeeRows').innerHTML = '<tr><td colspan="6" class="empty-cell">Không tìm thấy nhân viên nào</td></tr>';
+        return;
+    }
+
+    $('employeeRows').innerHTML = employees.map(person => {
+        const empId = escapeHtml(person.employee_id);
+        const name = escapeHtml(person.name);
+        const fingerId = person.finger_id != null ? `<span class="code-pill">ID ${escapeHtml(person.finger_id)}</span>` : '—';
+        const rfidUid = person.rfid_uid ? `<span class="code-pill rfid-val">${escapeHtml(person.rfid_uid)}</span>` : '<span style="color:var(--text-muted)">Chưa có thẻ</span>';
+        const hasCard = Boolean(person.rfid_uid);
+        const isEnabled = person.enabled !== false;
+
+        const statusPill = isEnabled
+            ? `<span class="pill pill-online"><span class="dot"></span>Hoạt động</span>`
+            : `<span class="pill pill-offline"><span class="dot"></span>Đã khóa</span>`;
+
+        const rfidBtnLabel = hasCard ? 'Đổi thẻ' : 'Thêm thẻ';
+        const toggleBtnLabel = isEnabled ? 'Khóa' : 'Mở';
+
+        return `
+            <tr>
+                <td><strong>${empId}</strong></td>
+                <td><strong style="color:var(--text-title);">${name}</strong></td>
+                <td>${fingerId}</td>
+                <td>${rfidUid}</td>
+                <td>${statusPill}</td>
+                <td style="text-align: right;">
+                    <div class="actions" style="justify-content: flex-end;">
+                        <button class="btn-rfid" data-rfid="${empId}" data-name="${name}" data-has-card="${hasCard}" title="${rfidBtnLabel} RFID">
+                            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                <rect x="2" y="5" width="20" height="14" rx="2"></rect>
+                                <line x1="2" y1="10" x2="22" y2="10"></line>
+                            </svg>
+                            ${rfidBtnLabel}
+                        </button>
+                        <button class="btn-toggle" data-toggle="${empId}" data-name="${name}" data-enabled="${!isEnabled}" title="${toggleBtnLabel} nhân viên">
+                            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                <rect x="1" y="5" width="22" height="14" rx="7" ry="7"></rect>
+                                <circle cx="${isEnabled ? '16' : '8'}" cy="12" r="3"></circle>
+                            </svg>
+                            ${toggleBtnLabel}
+                        </button>
+                        <button class="btn-danger" data-delete="${empId}" data-name="${name}" title="Xóa nhân viên">
+                            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                <polyline points="3 6 5 6 21 6"></polyline>
+                                <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
+                            </svg>
+                            Xóa
+                        </button>
+                    </div>
+                </td>
+            </tr>
+        `;
+    }).join('');
+
+    // Gán sự kiện cho các nút hành động
+    document.querySelectorAll('[data-rfid]').forEach(btn => {
+        btn.onclick = () => enrollRfid(btn.dataset.rfid, btn.dataset.name, btn.dataset.hasCard === 'true');
+    });
+
+    document.querySelectorAll('[data-toggle]').forEach(btn => {
+        btn.onclick = () => setEnabled(btn.dataset.toggle, btn.dataset.name, btn.dataset.enabled === 'true');
+    });
+
+    document.querySelectorAll('[data-delete]').forEach(btn => {
+        btn.onclick = () => deleteEmployee(btn.dataset.delete, btn.dataset.name);
+    });
+}
+
+/**
+ * Hiển thị bảng Danh sách nhân viên
+ */
+function renderEmployees(employees) {
+    allEmployees = employees || [];
+    $('employeeCount').textContent = allEmployees.length;
+    $('employeeCountBadge').textContent = allEmployees.length;
+    filterEmployees();
+}
+
+/**
+ * Tạo HTML cho 1 dòng điểm danh ở bảng con
+ */
+function createSubTableRow(item) {
+    const method = escapeHtml(item.method || (item.source === 'rfid' ? 'RFID' : 'Vân tay'));
+    const credential = escapeHtml(item.credential || item.rfid_uid || (item.finger_id != null ? `Finger ID ${item.finger_id}` : '—'));
+
+    return `
+        <tr>
+            <td>${escapeHtml(item.display_time)}</td>
+            <td><strong>${escapeHtml(item.employee_id)}</strong></td>
+            <td><strong style="color:var(--text-title);">${escapeHtml(item.name)}</strong></td>
+            <td>${method}</td>
+            <td><span class="code-pill">${credential}</span></td>
+        </tr>
+    `;
+}
+
+/**
+ * Hiển thị Lịch sử điểm danh (TÁCH BIỆT 1 BÊN VÀO - 1 BÊN RA)
+ */
+function renderAttendance(records) {
+    allAttendance = records || [];
+    $('attendanceCountBadge').textContent = `${allAttendance.length} lượt`;
+
+    // Tách riêng 2 danh sách VÀO và RA
+    const inRecords = allAttendance.filter(item => item.check_type === 'in');
+    const outRecords = allAttendance.filter(item => item.check_type === 'out');
+
+    $('inCountBadge').textContent = `${inRecords.length} lượt`;
+    $('outCountBadge').textContent = `${outRecords.length} lượt`;
+
+    // Biểu ngữ hiển thị lượt điểm danh gần nhất
+    if (!allAttendance.length) {
+        $('latestAttendance').innerHTML = '';
+    } else {
+        const latest = allAttendance[0];
+        const latestType = latest.check_type === 'out' ? 'RA' : 'VÀO';
+        const latestPillClass = latest.check_type === 'out' ? 'pill-ra' : 'pill-vao';
+        const latestMethod = latest.method || (latest.source === 'rfid' ? 'RFID' : 'Vân tay');
+
+        $('latestAttendance').innerHTML = `
+            <div class="latest-banner">
+                <div class="latest-icon">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+                        <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path>
+                        <polyline points="22 4 12 14.01 9 11.01"></polyline>
+                    </svg>
+                </div>
+                <div>
+                    <strong>${escapeHtml(latest.name)}</strong> vừa ghi nhận
+                    <span class="pill ${latestPillClass}">${latestType}</span>
+                    bằng <strong>${escapeHtml(latestMethod)}</strong> lúc <strong>${escapeHtml(latest.display_time)}</strong>
+                </div>
+            </div>
+        `;
+    }
+
+    // Render Bảng Lượt VÀO (Bên trái)
+    if (!inRecords.length) {
+        $('inAttendanceRows').innerHTML = '<tr><td colspan="5" class="empty-cell">Chưa có lượt VÀO</td></tr>';
+    } else {
+        $('inAttendanceRows').innerHTML = inRecords.map(createSubTableRow).join('');
+    }
+
+    // Render Bảng Lượt RA (Bên phải)
+    if (!outRecords.length) {
+        $('outAttendanceRows').innerHTML = '<tr><td colspan="5" class="empty-cell">Chưa có lượt RA</td></tr>';
+    } else {
+        $('outAttendanceRows').innerHTML = outRecords.map(createSubTableRow).join('');
+    }
+}
+
+/**
+ * Cập nhật toàn bộ giao diện từ state nhận được
+ */
+function render(state) {
+    const isConnected = Boolean(state.connected);
+
+    // Cập nhật card trạng thái
+    $('deviceId').textContent = state.device_id || 'Chưa phát hiện';
+    $('deviceState').innerHTML = isConnected
+        ? `<span class="pill pill-online"><span class="dot pulse"></span>Đang kết nối</span>`
+        : `<span class="pill pill-offline"><span class="dot"></span>Ngoại tuyến</span>`;
+
+    // Cập nhật trạng thái đăng ký
+    const enroll = state.enroll_status || {};
+    const enrollState = enroll.state || 'idle';
+    let noticeClass = 'notice';
+
+    if (enrollState === 'error') {
+        noticeClass += ' error';
+    } else if (['rfid_success', 'success', 'saved'].includes(enrollState)) {
+        noticeClass += ' success';
+    } else if (['waiting_rfid', 'step1_place', 'step2_place', 'remove_finger', 'intro', 'queued', 'started'].includes(enrollState)) {
+        noticeClass += ' warning';
+    }
+
+    $('enrollStatus').textContent = enroll.message || 'Sẵn sàng nhận lệnh.';
+    $('enrollStatus').className = noticeClass;
+
+    // Vô hiệu hóa nút đăng ký nếu hệ thống đang bận hoặc ESP32 ngoại tuyến
+    const isBusy = ['queued', 'started', 'waiting_finger_1', 'remove_finger', 'waiting_finger_2', 'waiting_rfid', 'retry', 'busy', 'intro', 'step1_place', 'step1_read', 'step2_place', 'step2_read'].includes(enrollState);
+    $('enrollButton').disabled = isBusy || !isConnected;
+
+    // Cập nhật các bảng dữ liệu
+    renderEmployees(state.employees || []);
+    renderAttendance(state.attendance || []);
+}
+
+/**
+ * Lấy dữ liệu state mới nhất từ Node-RED
+ */
+async function refresh() {
+    try {
+        const state = await request('/api/state');
+        render(state);
+    } catch (error) {
+        $('deviceState').innerHTML = `<span class="pill pill-offline"><span class="dot"></span>Mất kết nối web</span>`;
+    }
+}
+
+/**
+ * Form gửi lệnh thêm vân tay mới
+ */
+$('enrollForm').addEventListener('submit', async event => {
+    event.preventDefault();
+
+    const employeeId = $('employeeId').value.trim();
+    const employeeName = $('employeeName').value.trim();
+
+    if (!employeeId || !employeeName) {
+        alert('Vui lòng nhập đầy đủ mã và tên nhân viên!');
+        return;
+    }
+
+    $('enrollButton').disabled = true;
+
+    try {
+        await request('/api/enroll', {
+            method: 'POST',
+            body: JSON.stringify({
+                employee_id: employeeId,
+                name: employeeName
+            })
+        });
+
+        $('enrollStatus').textContent = 'Đã gửi lệnh. Hãy làm theo hướng dẫn trên LCD.';
+        $('enrollStatus').className = 'notice success';
+        $('employeeId').value = '';
+        $('employeeName').value = '';
+    } catch (error) {
+        alert('Không thể gửi lệnh đăng ký: ' + error.message);
+        $('enrollStatus').textContent = error.message;
+        $('enrollStatus').className = 'notice error';
+    }
+});
+
+/**
+ * Thao tác thêm hoặc đổi thẻ RFID
+ */
+async function enrollRfid(id, name, hasCard) {
+    const actionText = hasCard ? 'Đổi thẻ RFID' : 'Thêm thẻ RFID';
+    const confirmed = confirm(`Bạn có muốn ${actionText.toLowerCase()} cho nhân viên ${name} (${id})?`);
+    if (!confirmed) return;
+
+    try {
+        await request(`/api/employees/${encodeURIComponent(id)}/rfid`, {
+            method: 'POST'
+        });
+
+        alert(`Đã gửi lệnh ${actionText}. Người dùng vui lòng đặt thẻ lên RC522 theo hướng dẫn trên LCD.`);
+        $('enrollStatus').textContent = 'Hãy đặt thẻ lên RC522 theo hướng dẫn trên LCD.';
+        $('enrollStatus').className = 'notice warning';
+        await refresh();
+    } catch (error) {
+        alert(`Lỗi khi ${actionText.toLowerCase()}: ` + error.message);
+    }
+}
+
+/**
+ * Thao tác khóa hoặc mở khóa nhân viên
+ */
+async function setEnabled(id, name, targetEnabled) {
+    const actionText = targetEnabled ? 'mở khóa' : 'khóa';
+    const confirmed = confirm(`Bạn có chắc chắn muốn ${actionText} nhân viên ${name} (${id})?`);
+    if (!confirmed) return;
+
+    try {
+        await request(`/api/employees/${encodeURIComponent(id)}`, {
+            method: 'PATCH',
+            body: JSON.stringify({ enabled: targetEnabled })
+        });
+        await refresh();
+    } catch (error) {
+        alert(`Lỗi khi ${actionText} nhân viên: ` + error.message);
+    }
+}
+
+/**
+ * Thao tác xóa nhân viên
+ */
+async function deleteEmployee(id, name) {
+    const confirmed = confirm(`Xác nhận xóa nhân viên ${name} (${id})?\n\nChú ý: Thông tin nhân viên và mẫu vân tay tương ứng trong cảm biến AS608 sẽ bị xóa hoàn toàn!`);
+    if (!confirmed) return;
+
+    try {
+        await request(`/api/employees/${encodeURIComponent(id)}`, {
+            method: 'DELETE'
+        });
+        await refresh();
+    } catch (error) {
+        alert('Lỗi khi xóa nhân viên: ' + error.message);
+    }
+}
+
+/**
+ * Thao tác xóa toàn bộ lịch sử điểm danh trong ngày
+ */
+async function clearAttendance() {
+    const confirmed = confirm('Xóa toàn bộ lịch sử điểm danh trong ngày? Nhân viên sẽ bắt đầu lại từ lượt VÀO.');
+    if (!confirmed) return;
+
+    try {
+        await request('/api/attendance', {
+            method: 'DELETE'
+        });
+        await refresh();
+    } catch (error) {
+        alert('Lỗi khi xóa lịch sử điểm danh: ' + error.message);
+    }
+}
+
+// Khởi chạy vòng quét tự động 1 giây một lần
+refresh();
+setInterval(refresh, 1000);
+</script>
+</body>
+</html>
