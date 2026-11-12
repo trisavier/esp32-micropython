@@ -1,11 +1,27 @@
-# Cau hinh va du lieu that chi nam tren tung may/ESP32.
-config.py
-users.json
+# Local secrets
+firmware/secrets.py
+.env
 
-# Python cache.
-*.pyc
+# Python environments and caches
+.venv/
 __pycache__/
+*.pyc
+.pytest_cache/
 
-# File dong bo tam tren Windows.
-users.json.sync.tmp
+# Runtime logs
+*.log
 
+# Downloaded Face AI models
+backend/models/*.onnx
+backend/models/*.part
+
+# Firmware binaries and build artifacts
+firmware.bin
+firmware/*.bin
+firmware/*.zip
+*.uf2
+*.elf
+*.map
+build/
+build-*/
+firmware/build/

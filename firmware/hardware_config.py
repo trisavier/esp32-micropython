@@ -1,0 +1,52 @@
+"""Central GPIO assignments from PROJECT_CONTEXT.md.
+
+This module contains constants only and performs no hardware initialization.
+"""
+
+# OV5640 camera
+CAMERA_SIOD_PIN = 4
+CAMERA_SIOC_PIN = 5
+CAMERA_VSYNC_PIN = 6
+CAMERA_HREF_PIN = 7
+CAMERA_XCLK_PIN = 15
+CAMERA_PCLK_PIN = 13
+CAMERA_D0_PIN = 11
+CAMERA_D1_PIN = 9
+CAMERA_D2_PIN = 8
+CAMERA_D3_PIN = 10
+CAMERA_D4_PIN = 12
+CAMERA_D5_PIN = 18
+CAMERA_D6_PIN = 17
+CAMERA_D7_PIN = 16
+CAMERA_DATA_PINS = (
+    CAMERA_D0_PIN,
+    CAMERA_D1_PIN,
+    CAMERA_D2_PIN,
+    CAMERA_D3_PIN,
+    CAMERA_D4_PIN,
+    CAMERA_D5_PIN,
+    CAMERA_D6_PIN,
+    CAMERA_D7_PIN,
+)
+CAMERA_PWDN_PIN = -1
+CAMERA_RESET_PIN = -1
+
+# LCD1602 I2C
+LCD1602_SDA_PIN = 1
+LCD1602_SCL_PIN = 21
+
+# AS608 UART pins from the ESP32 perspective
+AS608_ESP_RX_PIN = 14
+AS608_ESP_TX_PIN = 38
+
+# RC522 SPI; RST is pulled up to 3.3 V and reset is performed in software
+RC522_SCK_PIN = 42
+RC522_MOSI_PIN = 41
+RC522_MISO_PIN = 40
+RC522_CS_SDA_PIN = 39
+RC522_RST_PIN = None
+
+# Actuators and indicators
+SERVO_PWM_PIN = 47
+ACTIVE_BUZZER_PIN = 2
+WS2812_PIN = 48

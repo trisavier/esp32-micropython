@@ -1,305 +1,395 @@
-# ESP32 + AS608 + RC522 + LCD 1602 + MQTT (MicroPython)
+# Smart Attendance — Trạng thái và hướng dẫn chạy
 
-Phiên bản đơn giản của hệ thống kiểm soát truy cập:
-
-- người dùng có thể đăng ký vân tay từ web hoặc đăng ký cả thẻ RFID + vân tay;
-- đăng ký theo thứ tự quét thẻ trước, quét vân tay sau;
-- thông tin người dùng được lưu trong `/users.json` trên ESP32;
-- LCD 1602 hiển thị trạng thái kết nối và kết quả kiểm tra truy cập;
-- LED xanh báo điểm danh thành công, LED đỏ báo bị từ chối;
-- `main.py` trả về `granted` hoặc `denied` và gửi sự kiện qua MQTT.
-
-## Đấu dây
-
-### RC522
-
-| RC522 | ESP32 |
-|---|---:|
-| 3.3V | 3V3 |
-| GND | GND |
-| SDA / SS | GPIO 5 |
-| SCK | GPIO 18 |
-| MOSI | GPIO 23 |
-| MISO | GPIO 19 |
-| RST | GPIO 4 |
-| IRQ | Không nối |
-
-RC522 chỉ dùng nguồn 3.3V.
-
-### AS608
-
-| AS608 | ESP32 |
-|---|---:|
-| GND | GND |
-| TX | GPIO 16 (RX2) |
-| RX | GPIO 17 (TX2) |
-| VCC | Theo nhãn/datasheet của đúng module |
-
-Tất cả thiết bị phải chung GND. Nếu TX của AS608 xuất mức 5V, cần chuyển mức/chia áp trước GPIO16.
-
-### LCD 1602 I2C (PCF8574)
-
-| LCD I2C | ESP32 |
-|---|---:|
-| GND | GND |
-| SDA | GPIO 21 |
-| SCL | GPIO 22 |
-| VCC | Xem lưu ý bên dưới |
-
-Địa chỉ mặc định trong dự án là `0x27`; một số backpack dùng `0x3F`.
-
-LCD 1602 thường cần nguồn 5V, trong khi GPIO ESP32 chỉ chịu mức 3.3V. Cách
-an toàn là dùng bộ chuyển mức I2C hai chiều giữa ESP32 và module LCD khi LCD
-được cấp 5V. Không để điện trở kéo lên SDA/SCL kéo hai GPIO của ESP32 lên 5V.
-
-### LED báo kết quả
-
-| Thiết bị | ESP32 | Cách nối |
-|---|---:|---|
-| LED xanh | GPIO 25 | GPIO25 → điện trở 220–330Ω → chân dương LED |
-| LED đỏ | GPIO 26 | GPIO26 → điện trở 220–330Ω → chân dương LED |
-| Chân âm hai LED | GND | Nối chung GND |
-
-Khi thẻ RC522 hoặc vân tay AS608 hợp lệ, LED xanh sáng 1,5 giây. Nếu thông
-tin không tồn tại hoặc nhân viên bị khóa, LED đỏ sáng 1,5 giây.
-
-## File cần nạp lên ESP32
+## Trạng thái dự án
 
 ```text
-/
-├── config.py
-├── main.py
-├── manage_users.py
-├── users.json
-└── lib/
-    ├── as608.py
-    ├── fingerprint_manager.py
-    ├── lcd1602_i2c.py
-    ├── mfrc522.py
-    ├── mqtt_client.py
-    └── user_store.py
+STAGE_0_STATUS = HARDWARE_VALIDATED
+STAGE_1_STATUS = COMPLETED
+STAGE_2_STATUS = COMPLETED
+STAGE_3_STATUS = ACCEPTED_WITH_PARTIAL_SOAK
+STAGE_4_STATUS = COMPLETED
+STAGE_5_STATUS = COMPLETED
+STAGE_6_STATUS = WAITING_FOR_REAL_FACE_VALIDATION
 ```
 
-Không cần nạp `README.md`, `.gitignore` hoặc `pyrefly.toml` lên ESP32.
+ESP32-S3-CAM đã chạy được MicroPython, nhận OV5640, Flash 16 MiB và PSRAM 8 MiB.
+Chuỗi chính đạt 100/100 JPEG VGA, Wi-Fi reconnect 1/1 và upload 20/20. Bài soak
+camera + Wi-Fi chạy ổn 6 phút 13 giây rồi được người dùng dừng, nên Giai đoạn 3
+được chấp nhận để tiếp tục nhưng không ghi sai HW-11 thành PASS 10 phút.
 
-`sync_users_pc.ps1` chỉ chạy trên máy tính Windows, không nạp lên ESP32.
+Dự án đang ở **Giai đoạn 6 — Face AI**. YuNet/SFace, enrollment, recognition,
+xóa profile và luồng recognition → AttendanceService đã vượt qua test model,
+MySQL và HTTP multipart bằng ảnh mẫu. Chưa đánh dấu hoàn tất cho tới khi kiểm
+thử enrollment/recognition với 3–5 người thật dùng trong demo.
 
-Chỉ nạp `users.json` từ máy tính ở lần thiết lập đầu tiên. Sau đó dữ liệu thật nằm tại `/users.json` trên ESP32; không upload bản cũ từ máy tính để tránh ghi đè người dùng đã đăng ký.
+## Tài liệu thiết kế Giai đoạn 1
 
-## Cấu hình
+- [Kiến trúc hệ thống](docs/SYSTEM_ARCHITECTURE.md)
+- [REST API contract](docs/REST_API_CONTRACT.md)
+- [MQTT contract](docs/MQTT_CONTRACT.md)
+- [Mô hình dữ liệu](docs/DATA_MODEL.md)
+- [Kiểm thử phần cứng bị hoãn](docs/DEFERRED_HARDWARE_TESTS.md)
 
-GitHub chỉ lưu các file mẫu không chứa dữ liệu thật. Sau khi clone dự án, tạo file dùng riêng trên máy:
+Giai đoạn 6 chưa triển khai MQTT, AS608, RC522, servo, Node-RED hoặc Google
+Sheets. Face AI chỉ tạo attendance và không gửi lệnh mở cửa.
+
+Cây thư mục và trách nhiệm của từng vùng được mô tả tại
+[`docs/PROJECT_STRUCTURE.md`](docs/PROJECT_STRUCTURE.md).
+
+## Giai đoạn 4 — thiết lập MySQL và FastAPI
+
+### 1. Cài MySQL trực tiếp trên Windows
+
+Cài MySQL Community Server 8.x bằng MySQL Installer, bật Windows service và ghi
+nhớ user/password cục bộ. Dự án không dùng Docker hoặc WSL.
+
+Kiểm tra MySQL client:
 
 ```powershell
-Copy-Item config.example.py config.py
-Copy-Item users.example.json users.json
+mysql --version
 ```
 
-Hai file `config.py` và `users.json` đã nằm trong `.gitignore`, vì vậy mật khẩu Wi-Fi và dữ liệu người dùng sẽ không được commit.
-
-Sửa tối thiểu trong `config.py`:
-
-```python
-WIFI_SSID = "Ten_WiFi"
-WIFI_PASSWORD = "Mat_khau_WiFi"
-
-# IP máy tính/Raspberry Pi chạy Mosquitto, không dùng localhost.
-MQTT_HOST = "192.x.x.x"  # Thay bang IP may chay Mosquitto
-MQTT_PORT = 1883
-
-# LCD 1602 I2C
-ENABLE_LCD = True
-LCD_SDA_PIN = 21
-LCD_SCL_PIN = 22
-LCD_I2C_ADDRESS = 0x27
-
-# LED bao ket qua diem danh
-GREEN_LED_PIN = 25
-RED_LED_PIN = 26
-LED_RESULT_DURATION_MS = 1500
-```
-
-## Hiển thị LCD
-
-Khi thêm vân tay từ web, LCD lần lượt hiển thị:
-
-```text
-DAT NGON TAY
-LAN 1/2
-
-DAT LAI NGON TAY
-LAN 2/2
-```
-
-Khi quét đúng thẻ RC522 hoặc vân tay AS608, LCD hiển thị `DIEM DANH OK`
-ở dòng đầu và tên nhân viên ở dòng thứ hai trong 3 giây. Tên tiếng Việt có
-dấu được chuyển sang ký tự Latin gần tương ứng để LCD HD44780 hiển thị được.
-
-## Web điểm danh Node-RED
-
-Web Node-RED có ba nhóm chức năng:
-
-1. xem danh sách, khóa/mở khóa và xóa nhân viên;
-2. nhập mã nhân viên + họ tên để bắt đầu lấy vân tay hai lần trên ESP32;
-3. nhấn `Thêm thẻ`/`Đổi thẻ` trên từng nhân viên và đặt thẻ lên RC522;
-4. hiển thị lịch sử điểm danh khi RC522 hoặc AS608 nhận đúng thẻ/vân tay đã đăng ký.
-
-Node-RED đã được đóng gói riêng trong thư mục `node_red`, không ghi đè flow
-cá nhân ở thư mục người dùng. Chạy trên Windows bằng:
+### 2. Tạo cấu hình backend cục bộ
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\start_node_red.ps1 `
-  -BrokerHost 192.x.x.x
+Copy-Item .\.env.example .\.env
+notepad .\.env
 ```
 
-Mở các địa chỉ:
+Thay `MYSQL_USER` và `MYSQL_PASSWORD` bằng credential MySQL cục bộ. `.env` đã
+nằm trong `.gitignore` và không được commit.
 
-- trang điểm danh: `http://localhost:1880/ui`;
-- trình chỉnh sửa flow: `http://localhost:1880/red`;
-- API trạng thái: `http://localhost:1880/api/state`.
+### 3. Tạo schema và seed demo
 
-Node-RED tự phát hiện `device_id` từ topic retained của ESP32. Vì vậy cần chạy
-`main.py` mới trên ESP32 ít nhất một lần trước khi nhấn đăng ký. Nếu IP máy
-chạy Mosquitto thay đổi, truyền IP mới qua tham số `-BrokerHost`.
+Từ thư mục gốc dự án:
 
-Sau khi cập nhật mã nguồn, hãy nạp lại tối thiểu các file sau lên đúng vị trí
-trên ESP32 rồi reset board:
+```powershell
+mysql --user=root --password --execute="SOURCE database/schema.sql"
+```
+
+`database/schema.sql` tạo database `smart_attendance`, 8 bảng theo data
+contract, khóa ngoại, unique constraint, index, một thiết bị và ba nhân viên
+demo. Script không drop bảng và có thể chạy lại.
+
+### 4. Cài dependency và kiểm tra database
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r .\backend\requirements.txt
+.\.venv\Scripts\python.exe -m backend.database
+```
+
+Lệnh thứ hai chỉ PASS khi `.env`, MySQL service, database và quyền user đều hợp
+lệ.
+
+### 5. Chạy FastAPI chính
+
+```powershell
+.\.venv\Scripts\python.exe -m uvicorn backend.main:app --host 0.0.0.0 --port 8000
+```
+
+Các endpoint hoạt động trong Giai đoạn 4:
+
+- `GET /health` — tương thích hướng dẫn cũ.
+- `GET /api/v1/health` — health contract chính thức.
+- `GET /api/v1/employees` — danh sách, phân trang và tìm kiếm.
+- `POST /api/v1/employees` — tạo nhân viên.
+- `GET /api/v1/employees/{employee_id}` — chi tiết nhân viên.
+- `PATCH /api/v1/employees/{employee_id}` — đổi tên/trạng thái.
+- `GET /docs` — Swagger UI.
+
+Chạy kiểm thử không cần MySQL:
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest discover -s .\tests -p "test_*.py" -v
+```
+
+## Giai đoạn 5 — AttendanceService
+
+`backend/attendance_service.py` là điểm duy nhất áp dụng nghiệp vụ chấm công:
+
+- Chỉ nhận nguồn `face` hoặc `fingerprint`; RFID không tạo attendance.
+- `event_id` UUID v4 là khóa idempotency; gửi lại trả đúng kết quả cũ.
+- Event đầu ngày là `CHECK_IN`, event thứ hai là `CHECK_OUT`, tối đa hai event.
+- Chống trùng trong khoảng dưới 30 giây cho cùng nhân viên, kể cả khác nguồn.
+- Dùng thời gian server UTC+7 và cấu hình `SHIFT_START`, `SHIFT_END` trong `.env`.
+- Giao dịch MySQL khóa row nhân viên để tuần tự hóa các request cạnh tranh.
+
+Endpoint mới:
+
+- `GET /api/v1/attendance` — lọc theo khoảng ngày, nhân viên, thiết bị, nguồn và
+  phân trang.
+
+Giai đoạn này cố ý không tạo endpoint công khai để ghi attendance. Các adapter
+face/fingerprint tương lai sẽ gọi AttendanceService sau khi xác thực danh tính.
+
+Chạy toàn bộ kiểm thử với MySQL thật:
+
+```powershell
+$env:RUN_MYSQL_INTEGRATION_TESTS='1'
+.\.venv\Scripts\python.exe -m unittest discover -s .\tests -p "test_*.py" -v
+Remove-Item Env:\RUN_MYSQL_INTEGRATION_TESTS
+```
+
+## Giai đoạn 6 — Face AI
+
+Backend dùng YuNet để phát hiện khuôn mặt và SFace để tạo embedding 128 chiều.
+Ảnh JPEG chỉ được xử lý trong RAM; MySQL chỉ lưu embedding trong
+`face_profiles`, không lưu ảnh thô.
+
+### 1. Cài dependency và tải model
+
+Từ thư mục gốc `smart-attendance`:
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r .\backend\requirements.txt
+.\.venv\Scripts\python.exe -m backend.download_face_models
+```
+
+Script tải hai model ONNX từ OpenCV Zoo, kiểm tra SHA-256 và đặt chúng trong
+`backend/models/`. Các file model được `.gitignore` bỏ qua.
+
+### 2. Chạy API
+
+```powershell
+.\.venv\Scripts\python.exe -m uvicorn backend.main:app --host 0.0.0.0 --port 8000
+```
+
+Mở `http://127.0.0.1:8000/docs` để sử dụng:
+
+- `POST /api/v1/faces/enroll`: `employee_id` và 3–5 JPEG, mỗi ảnh phải có đúng
+  một khuôn mặt.
+- `POST /api/v1/faces/recognize`: `device_id`, UUID v4 `event_id`, UUID v4
+  `correlation_id` và một JPEG.
+- `DELETE /api/v1/faces/{employee_id}`: vô hiệu hóa profile, không xóa nhân viên.
+
+Giao diện kiểm thử đơn giản cho người dùng:
 
 ```text
-/main.py
-/config.py
-/lib/as608.py
-/lib/mqtt_client.py
-/lib/user_store.py
-/lib/fingerprint_manager.py
-/lib/lcd1602_i2c.py
+http://127.0.0.1:8000/face-test
 ```
 
-Không nạp thư mục `node_red` hoặc `start_node_red.ps1` lên ESP32; các file đó
-chỉ chạy trên máy tính Windows.
+Trang này cho phép tạo/chọn nhân viên, kéo thả 3–5 ảnh có xem trước, tự tạo UUID
+khi nhận diện và xem lịch sử attendance. Nó chỉ gọi các API hiện có và không
+thay thế Node-RED Dashboard của giai đoạn sau.
 
-Luồng MQTT dùng các topic:
+Ngưỡng cosine mặc định `0.363` lấy từ mốc LFW của SFace và cấu hình bằng
+`FACE_RECOGNITION_THRESHOLD`. Phải đo lại bằng ảnh thật của nhóm demo trước khi
+chốt ngưỡng; không được đánh giá độ chính xác chỉ từ ảnh mẫu.
+
+### 3. Chạy test backend, MySQL và model
+
+```powershell
+$env:RUN_MYSQL_INTEGRATION_TESTS='1'
+$env:RUN_FACE_MODEL_TESTS='1'
+.\.venv\Scripts\python.exe -m unittest discover -s .\tests -p "test_*.py" -v
+Remove-Item Env:\RUN_MYSQL_INTEGRATION_TESTS
+Remove-Item Env:\RUN_FACE_MODEL_TESTS
+```
+
+Điều kiện đóng Giai đoạn 6 còn thiếu: enrollment và nhận diện đúng 3–5 người
+thật, kiểm tra `NO_FACE`, `MULTIPLE_FACES`, `NOT_RECOGNIZED` và hiệu chỉnh ngưỡng
+trong điều kiện ánh sáng demo.
+
+## Firmware được chọn
+
+Không dùng firmware `ESP32_GENERIC_S3` chính thức như một giải pháp hoàn chỉnh:
+biến thể đó hỗ trợ ESP32-S3 và PSRAM nhưng không mặc định chứa native camera
+module.
+
+Firmware thực sự vượt qua bài test phần cứng là bản phát hành `v0.5.0` của
+`micropython-camera-API`:
 
 ```text
-esp32/access/<device_id>/users
-esp32/access/<device_id>/events
-esp32/access/<device_id>/status
-esp32/access/<device_id>/commands/enroll
-esp32/access/<device_id>/commands/enroll_rfid
-esp32/access/<device_id>/commands/delete
-esp32/access/<device_id>/commands/set_enabled
-esp32/access/<device_id>/enroll/status
+mpy_cam-v1.26.1-ESP32_GENERIC_S3-SPIRAM_OCT.zip
+ZIP SHA-256: eadfcd514722bb7a6aeb2878b93ed4875c32f9d02e48d5069ba2dabfc1ce9bf
+BIN SHA-256: 8ac359241ee39799d71bec0212238b2e02f8c5162f407157cf61d2be69b1786b
 ```
 
-`users` và `enroll/status` được publish retained. `users.json` cùng bộ nhớ
-AS608 vẫn là nguồn dữ liệu chính; MQTT giữ snapshot để Node-RED phục hồi giao
-diện sau khi khởi động lại.
+Bản `v0.6.2` ban đầu trong thư mục `firmware/` nhận đủ Flash/PSRAM nhưng gặp
+`FB-OVF` khi chuyển OV5640 sang JPEG VGA trên bo này. Giai đoạn 4 không thay đổi
+binary/ZIP lịch sử đó; không dùng lại `firmware.bin` hiện có để reflash nếu chưa
+đối chiếu checksum với binary v0.5.0 ở trên.
 
-Điểm danh được quản lý riêng theo ngày tại múi giờ Việt Nam. Lần quét hợp lệ
-đầu tiên của một nhân viên trong ngày được ghi là `VÀO`, lần thứ hai là `RA`;
-các lần tiếp theo không tạo thêm bản ghi. Hệ thống bỏ qua lượt quét lặp trong
-30 giây để tránh giữ thẻ RC522 hoặc đặt lại tay bị tính nhầm thành lượt `RA`.
-Sang ngày mới, lịch sử trên web tự chuyển sang dữ liệu của ngày mới.
+Lý do chọn:
 
-Nút `Xóa lịch sử` ở góc phải bảng điểm danh xóa toàn bộ bản ghi trong ngày và
-đặt lại trạng thái, vì vậy lượt quét tiếp theo của mọi nhân viên sẽ là `VÀO`.
+- Target là `ESP32_GENERIC_S3`.
+- Variant `SPIRAM_OCT` phù hợp 8 MB Octal PSRAM của N16R8.
+- Firmware có native `camera` module và driver liệt kê hỗ trợ OV5640.
+- Binary generic nhận pin camera lúc tạo `Camera`, nên không cần giả định bo dùng
+  pinout của một model có sẵn.
+- Script dùng `fb_count=1`, JPEG VGA 640×480 và chỉ giữ một frame tại một thời
+  điểm.
 
-### 2. Quản lý người dùng
-
-Chạy `manage_users.py` và chọn:
+Pin được truyền đúng theo `PROJECT_CONTEXT.md`:
 
 ```text
-1. Dang ky mot nguoi (quet the -> quet van tay)
-2. Xem danh sach
-3. Xoa tat ca
-4. Dong bo users.json ve may tinh qua MQTT
+SIOD=4, SIOC=5, VSYNC=6, HREF=7, XCLK=15, PCLK=13
+D0=11, D1=9, D2=8, D3=10, D4=12, D5=18, D6=17, D7=16
+PWDN=-1, RESET=-1
 ```
 
-Khi chọn `1`, chương trình sẽ:
+Không cắm thẻ microSD và không khởi tạo SD trong test.
 
-1. yêu cầu đặt thẻ lên RC522;
-2. đọc UID và kiểm tra trùng;
-3. yêu cầu nhập tên;
-4. tự chọn fingerprint ID còn trống;
-5. yêu cầu quét cùng một ngón tay hai lần;
-6. lưu mẫu vào AS608 và lưu một bản ghi người dùng vào `/users.json`.
+## 1. Tạo môi trường Python trên Windows
 
-Ví dụ dữ liệu:
+Mở PowerShell tại thư mục `smart-attendance`:
+
+```powershell
+py -3 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+.\.venv\Scripts\python.exe -m pip install --upgrade pip
+.\.venv\Scripts\python.exe -m pip install -r .\backend\requirements.txt
+```
+
+Nếu PowerShell chặn script kích hoạt, có thể chạy trực tiếp:
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r .\backend\requirements.txt
+```
+
+## 2. Chạy các FastAPI app hiện tại
+
+Hai FastAPI app vẫn tách biệt theo trách nhiệm. Chỉ chạy
+một trong hai lệnh dưới đây trên cổng `8000`; muốn chạy đồng thời phải chủ động
+đổi cổng cho một app.
+
+### Mock camera receiver
+
+```powershell
+.\.venv\Scripts\python.exe -m uvicorn backend.mock_camera_receiver:app --host 0.0.0.0 --port 8000
+```
+
+Server chỉ có `POST /upload-test`. Endpoint nhận `device_id` và `file` dạng
+multipart, từ chối file rỗng hoặc JPEG thiếu marker `FF D8`/`FF D9`, rồi trả:
 
 ```json
-{
-  "schema_version": 2,
-  "users": {
-    "1": {
-      "enabled": true,
-      "finger_id": 1,
-      "name": "phuong",
-      "rfid_uid": "89:CD:9C:16"
-    }
-  }
-}
+{"success": true, "filename": "capture_001.jpg", "size": 12345}
 ```
 
-Chọn `3` và nhập chính xác `XOA TAT CA` để xóa toàn bộ mẫu trong AS608 và toàn bộ người dùng trong JSON. UID vật lý trên thẻ không bị thay đổi.
+Cho phép Python qua Windows Defender Firewall cho mạng riêng nếu Windows hỏi.
 
-### 3. Chạy hệ thống
-
-Chạy `main.py`. Vì file nằm ở `/main.py`, MicroPython sẽ tự chạy nó khi ESP32 được cấp nguồn hoặc reset.
-
-Người dùng hợp lệ quét thẻ:
-
-```json
-{"source":"rfid","result":"granted","uid":"89:CD:9C:16","user_id":"1","name":"phuong"}
-```
-
-Người dùng hợp lệ quét vân tay:
-
-```json
-{"source":"fingerprint","result":"granted","finger_id":1,"score":431,"user_id":"1","name":"phuong"}
-```
-
-Thẻ chưa đăng ký, vân tay không có trong JSON hoặc người dùng bị vô hiệu hóa sẽ trả về `denied`.
-
-## Tự động đồng bộ users.json về Windows
-
-Mở PowerShell tại thư mục dự án và chạy trước khi đăng ký:
+### Backend chính
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\sync_users_pc.ps1
+.\.venv\Scripts\python.exe -m uvicorn backend.main:app --host 0.0.0.0 --port 8000
 ```
 
-Script dùng địa chỉ mẫu `192.x.x.x:1883`. Hãy thay bằng IP máy chạy broker:
+Kiểm tra bằng trình duyệt hoặc PowerShell tại `http://127.0.0.1:8000/health`.
+Response tương thích là `{"status":"ok"}`. Endpoint chính thức
+`/api/v1/health` và CRUD `/api/v1/employees` được triển khai trong Giai đoạn 4.
+
+## 3. Xác định IP máy tính
+
+Trong PowerShell khác:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\sync_users_pc.ps1 -BrokerHost 192.x.x.x
+ipconfig
 ```
 
-Sau khi đăng ký hoặc xóa, ESP32 tự publish snapshot retained lên topic `esp32/access/<device_id>/users`; PowerShell nhận snapshot và ghi đè an toàn vào `users.json` nằm cùng thư mục với script. Vì message được retained, mở script sau khi đăng ký vẫn nhận được bản mới nhất. Có thể chạy `manage_users.py` và chọn `4` để gửi lại thủ công.
+Lấy `IPv4 Address` của adapter Wi-Fi đang cùng mạng với ESP32, ví dụ
+`192.168.1.20`. Không dùng `127.0.0.1` trong cấu hình ESP32.
 
-## MQTT local
-
-Cấu hình Mosquitto thử nghiệm:
-
-```conf
-listener 1883
-allow_anonymous true
-```
-
-Theo dõi sự kiện:
+## 4. Tạo file secrets cục bộ
 
 ```powershell
-mosquitto_sub -h 192.x.x.x -p 1883 -t "esp32/access/#" -v
+Copy-Item .\firmware\config.example.py .\firmware\secrets.py
+notepad .\firmware\secrets.py
 ```
 
-Các topic:
+Thay SSID, mật khẩu và IP máy tính. `firmware/secrets.py` đã nằm trong
+`.gitignore`; không commit file này.
 
-- `esp32/access/<device_id>/status`: trạng thái online/offline;
-- `esp32/access/<device_id>/events`: sự kiện thẻ và vân tay.
+## 5. Flash firmware camera MicroPython
 
-## Lỗi thường gặp
+Cài công cụ:
 
-- `AS608: het thoi gian`: kiểm tra TX/RX nối chéo, baudrate 57600, nguồn và GND chung.
-- `RC522 version=0x00/0xFF`: kiểm tra nguồn 3.3V và dây SPI.
-- Không thấy JSON trên máy tính thay đổi: dữ liệu được ghi vào `/users.json` trên ESP32; dùng Thonny tải file đó về máy nếu cần.
-- Không kết nối MQTT: kiểm tra ESP32 và broker cùng mạng, IP broker, port 1883 và Windows Firewall.
+```powershell
+.\.venv\Scripts\python.exe -m pip install esptool mpremote
+```
 
+Firmware đã tải được giữ trong `firmware/` để không làm sai đường dẫn của bài
+test. Có thể kiểm tra checksum archive:
+
+```powershell
+Get-FileHash .\firmware\mpy_cam-v1.27.0-ESP32_GENERIC_S3-SPIRAM_OCT.zip -Algorithm SHA256
+```
+
+Đặt bo vào download mode nếu bo yêu cầu, thay `COM4` và đường dẫn firmware bằng
+giá trị thật:
+
+```powershell
+.\.venv\Scripts\python.exe -m esptool --chip esp32s3 --port COM4 erase_flash
+.\.venv\Scripts\python.exe -m esptool --chip esp32s3 --port COM4 --baud 460800 write_flash 0x0 .\firmware\firmware.bin
+```
+
+Nếu flash ở 460800 không ổn định, bỏ `--baud 460800`. Sau khi flash, reset bo và
+mở serial ở 115200 baud. REPL phải hiện dấu nhắc `>>>`.
+
+## 6. Phạm vi firmware hiện tại
+
+Bước tổ chức cấu trúc này chỉ sử dụng binary camera đã có trong `firmware/` và
+không yêu cầu Docker, WSL hoặc custom build. Nếu binary không chạy trên bo thật,
+việc đánh giá custom build sẽ được thực hiện ở một bước riêng sau khi có log
+phần cứng.
+
+## 7. Upload file lên ESP32
+
+Với `mpremote`, thay `COM4` bằng cổng thật:
+
+```powershell
+.\.venv\Scripts\python.exe -m mpremote connect COM4 fs cp .\firmware\secrets.py :secrets.py
+.\.venv\Scripts\python.exe -m mpremote connect COM4 fs cp .\firmware\hardware_config.py :hardware_config.py
+.\.venv\Scripts\python.exe -m mpremote connect COM4 fs cp .\firmware\camera_smoke_test.py :camera_smoke_test.py
+```
+
+Với Thonny:
+
+1. Chọn interpreter MicroPython (ESP32) và đúng cổng COM.
+2. Lưu `secrets.py` vào root của thiết bị với tên `secrets.py`.
+3. Lưu `hardware_config.py` vào root của thiết bị với tên `hardware_config.py`.
+4. Lưu `camera_smoke_test.py` vào root của thiết bị.
+5. Mở `camera_smoke_test.py` từ thiết bị và nhấn Run.
+
+## 8. Chạy test và lưu log
+
+Giữ mock server đang chạy, sau đó chạy bằng `mpremote`:
+
+```powershell
+.\.venv\Scripts\python.exe -m mpremote connect COM4 exec "import camera_smoke_test; camera_smoke_test.main()" 2>&1 | Tee-Object -FilePath .\stage0_hardware.log
+```
+
+Trong Thonny, chạy script rồi bấm vào Shell, nhấn `Ctrl+A`, `Ctrl+C` và dán toàn
+bộ log vào file văn bản. Log phải bắt đầu từ lúc reset để giữ các dòng native
+driver nhận PSRAM và cảm biến camera.
+
+Trình tự tự động của script:
+
+1. In thông tin firmware, kích thước flash, Python heap và IDF heap.
+2. Yêu cầu đúng 16 MiB flash và một Python heap đủ lớn để chứng minh bản build
+   Octal-PSRAM đang hoạt động.
+3. Khởi tạo camera bằng pin cố định, JPEG VGA, một framebuffer.
+4. Chụp 100 ảnh; từng ảnh phải không rỗng và có `FF D8 ... FF D9`.
+5. Giải phóng framebuffer trong `finally` sau từng lần chụp.
+6. Chạy `gc.collect()` và in `gc.mem_free()` sau mỗi 10 ảnh.
+7. Kết nối Wi-Fi, chủ động disconnect rồi reconnect thành công một lần.
+8. Chụp và gửi 20 ảnh multipart tới `/upload-test`, có socket timeout 15 giây.
+9. Luôn giải phóng frame trong `finally`, kể cả khi upload lỗi.
+
+## 9. Điều kiện đánh giá log phần cứng
+
+Chỉ kết luận PASS khi log thật thể hiện đầy đủ:
+
+- REPL hoạt động sau flash.
+- `flash_bytes=16777216`.
+- Boot log xác nhận 8 MB Octal PSRAM; heap không ở mức RAM nội nhỏ.
+- Native camera driver nhận OV5640, không phải chỉ dòng mô tả do script in.
+- `[RESULT] CAPTURE=100/100`.
+- `[RESULT] WIFI_RECONNECT=1/1`.
+- `[RESULT] UPLOAD=20/20` và server nhận đủ 20 request HTTP 200.
+- Không có reset, treo hoặc traceback.
+- Các mẫu `[MEM]` sau `gc.collect()` không giảm liên tục.
+- `[RESULT] HARDWARE_TEST_SEQUENCE=COMPLETED`.
+
+Log bo thật đã xác nhận toàn bộ chuỗi chính. Riêng soak camera + Wi-Fi 10 phút
+được dừng thủ công ở 6 phút 13 giây, nên được ghi
+`ACCEPTED_WITH_PARTIAL_SOAK`, không ghi sai thành PASS 10 phút.
