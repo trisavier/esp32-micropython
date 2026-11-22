@@ -1,223 +1,198 @@
-# Data Model — MySQL Design Contract
+# Data Model — Google Sheets Contract
 
 ## 1. Nguyên tắc
 
-Đây là contract dữ liệu được hiện thực trong `database/schema.sql` từ Giai đoạn
-4. MySQL là nguồn dữ liệu chính; FastAPI tạo thời gian nghiệp vụ, mở transaction
-và áp dụng rule. Tất cả thời gian lưu dạng `DATETIME(6)` theo quy ước ứng dụng
-`Asia/Ho_Chi_Minh`.
+Google Sheets là kho dữ liệu chính và chỉ Apps Script được đọc/ghi các worksheet
+nghiệp vụ. FastAPI gọi Apps Script bằng action JSON có token; ESP32, Node-RED và
+trình duyệt không truy cập sheet trực tiếp.
 
-- Primary key nội bộ: `BIGINT UNSIGNED AUTO_INCREMENT`.
-- Public idempotency key: UUID v4 lưu `CHAR(36)`.
-- Không xóa vật lý employee/device trong MVP; dùng cờ `active`.
-- RFID access không bao giờ insert `attendance_events`.
-- Google Sheets chỉ dùng `sync_queue` khi được bật.
+- Tên worksheet và thứ tự cột là contract cố định.
+- `employee_id` là số nguyên dương ổn định để giữ nguyên REST API hiện tại và
+  được cấp dưới `ScriptLock`. Event/profile/enrollment/command/request ID dùng
+  UUID v4; `device_id`, `employee_code` và `finger_id` là định danh
+  nghiệp vụ.
+- Boolean được ghi bằng giá trị boolean thực, không dùng chữ tùy ý.
+- Timestamp dùng ISO 8601 có offset `+07:00`; ngày nghiệp vụ dùng `YYYY-MM-DD`.
+- Không xóa vật lý hồ sơ trong MVP; dùng `active` hoặc đổi con trỏ enrollment.
+- Mọi read-check-write phải nằm trong `LockService.getScriptLock()`.
+- Apps Script chịu trách nhiệm uniqueness/idempotency vì Sheets không có unique
+  constraint, foreign key hoặc transaction.
+- Không dùng một worksheet mới cho từng ngày. Báo cáo ngày/tháng được tạo từ
+  bảng event chuẩn hóa.
 
-## 2. Sơ đồ quan hệ
+## 2. Các worksheet
 
-```mermaid
-erDiagram
-    EMPLOYEES ||--o{ FACE_PROFILES : has
-    EMPLOYEES ||--o{ FINGERPRINT_CREDENTIALS : has
-    EMPLOYEES ||--o{ RFID_CARDS : has
-    EMPLOYEES ||--o{ ATTENDANCE_EVENTS : creates
-    EMPLOYEES o|--o{ ACCESS_EVENTS : may_match
-    DEVICES ||--o{ FINGERPRINT_CREDENTIALS : stores
-    DEVICES ||--o{ ATTENDANCE_EVENTS : receives
-    DEVICES ||--o{ ACCESS_EVENTS : receives
+```text
+Employees
+FaceProfiles
+Devices
+FingerprintCredentials
+RfidCards
+AttendanceEvents
+AccessEvents
+RequestLog
 ```
 
-## 3. `employees`
+## 3. `Employees`
 
-**Mục đích:** hồ sơ nhân viên dùng chung cho face, fingerprint và RFID.
+| Cột | Bắt buộc | Quy tắc |
+| --- | --- | --- |
+| `employee_id` | Có | Số nguyên dương, unique, không đổi; Apps Script cấp dưới lock. |
+| `employee_code` | Có | Chuỗi đã trim, unique không phân biệt hoa/thường. |
+| `full_name` | Có | Chuỗi đã trim, không rỗng. |
+| `active` | Có | Boolean. |
+| `active_face_enrollment_id` | Không | UUID batch đang được nhận diện; rỗng nghĩa là chưa có mặt active. |
+| `created_at` | Có | ISO 8601 do server tạo. |
+| `updated_at` | Có | ISO 8601 do server tạo. |
 
-| Cột | Kiểu dự kiến | Null | Ràng buộc/Ghi chú |
-| --- | --- | --- | --- |
-| `id` | `BIGINT UNSIGNED` | Không | PK, auto increment. |
-| `employee_code` | `VARCHAR(32)` | Không | Unique, code hiển thị ổn định. |
-| `full_name` | `VARCHAR(150)` | Không | Tên đã trim. |
-| `active` | `BOOLEAN` | Không | Default `TRUE`. |
-| `created_at` | `DATETIME(6)` | Không | Thời gian server. |
-| `updated_at` | `DATETIME(6)` | Không | Thời gian server khi cập nhật. |
+Không tự tạo employee khi nhận attendance hoặc access event. API tạo employee
+phải cấp `max(employee_id) + 1` và kiểm tra `employee_code` trùng trong cùng
+`ScriptLock`; quy mô demo nhỏ nên thao tác scan này được chấp nhận.
 
-- Unique: `uq_employees_employee_code(employee_code)`.
-- Index: `idx_employees_active(active)`, tìm kiếm tên/code có thể bổ sung khi có
-  dữ liệu thật.
-- Quan hệ: một employee có nhiều credential/profile/event.
+## 4. `FaceProfiles`
 
-## 4. `devices`
+| Cột | Bắt buộc | Quy tắc |
+| --- | --- | --- |
+| `profile_id` | Có | UUID v4, unique. |
+| `enrollment_id` | Có | UUID v4 chung cho batch 3–5 ảnh. |
+| `employee_id` | Có | Phải tham chiếu employee tồn tại và active lúc enrollment. |
+| `profile_index` | Có | Số nguyên 1–5, unique trong enrollment. |
+| `embedding_base64` | Có | 128 float32 little-endian đã chuẩn hóa rồi Base64. |
+| `model_name` | Có | Tên/version SFace tạo vector. |
+| `created_at` | Có | ISO 8601. |
+| `drive_file_id` | Không | Chỉ có khi bật lưu JPEG riêng tư. Không phải URL công khai. |
 
-**Mục đích:** registry và trạng thái gần nhất của ESP32.
+Một employee có nhiều batch lịch sử nhưng chỉ batch trùng với
+`Employees.active_face_enrollment_id` được tải vào cache nhận diện. Replace face:
 
-| Cột | Kiểu dự kiến | Null | Ràng buộc/Ghi chú |
-| --- | --- | --- | --- |
-| `id` | `BIGINT UNSIGNED` | Không | PK, auto increment. |
-| `device_id` | `VARCHAR(64)` | Không | Unique, khớp MQTT topic. |
-| `name` | `VARCHAR(100)` | Không | Tên hiển thị. |
-| `active` | `BOOLEAN` | Không | Default `TRUE`. |
-| `last_seen_at` | `DATETIME(6)` | Có | Backend cập nhật từ heartbeat. |
-| `firmware_version` | `VARCHAR(64)` | Có | Phiên bản device báo cáo. |
-| `status` | `VARCHAR(16)` | Không | `ONLINE`, `OFFLINE`, `UNKNOWN`. |
+1. Validate đủ 3–5 embedding và mọi giá trị float hữu hạn ở FastAPI.
+2. Apps Script append cả batch mới với một `enrollment_id`.
+3. Chỉ sau khi append thành công mới đổi con trỏ active của employee.
+4. Delete face chỉ xóa con trỏ active; không cần xóa vật lý row lịch sử.
 
-- Unique: `uq_devices_device_id(device_id)`.
-- Index: `idx_devices_status_active(status, active)`,
-  `idx_devices_last_seen(last_seen_at)`.
-- `device_id` là referenced key cho credential/event để contract giữ nguyên ID
-  ngoài hệ thống.
+Mặc định không lưu JPEG. Nếu bật lưu, Drive file giữ quyền riêng tư và chỉ Apps
+Script/FastAPI có quyền phù hợp mới truy cập.
 
-## 5. `face_profiles`
+## 5. `Devices`
 
-**Mục đích:** embedding khuôn mặt được tạo từ ảnh enrollment; không lưu ảnh thô
-trong bảng MVP.
+| Cột | Bắt buộc | Quy tắc |
+| --- | --- | --- |
+| `device_id` | Có | Unique, khớp MQTT topic. |
+| `name` | Có | Tên hiển thị. |
+| `active` | Có | Boolean. |
+| `last_seen_at` | Không | ISO 8601 thời gian server. |
+| `firmware_version` | Không | Chuỗi phiên bản. |
+| `status` | Có | `ONLINE`, `OFFLINE` hoặc `UNKNOWN`. |
 
-| Cột | Kiểu dự kiến | Null | Ràng buộc/Ghi chú |
-| --- | --- | --- | --- |
-| `id` | `BIGINT UNSIGNED` | Không | PK, auto increment. |
-| `employee_id` | `BIGINT UNSIGNED` | Không | FK tới `employees.id`. |
-| `embedding` | `LONGBLOB` | Không | Vector đã serialize theo model. |
-| `model_name` | `VARCHAR(100)` | Không | Tên/version model tạo embedding. |
-| `active` | `BOOLEAN` | Không | Default `TRUE`. |
-| `created_at` | `DATETIME(6)` | Không | Thời gian server. |
+## 6. `FingerprintCredentials`
 
-- FK: `employee_id → employees.id`, `ON DELETE RESTRICT`.
-- Index: `idx_face_profiles_employee_active(employee_id, active)`,
-  `idx_face_profiles_model_active(model_name, active)`.
-- Có thể có nhiều profile/embedding cho một employee từ 3–5 ảnh enrollment.
+| Cột | Bắt buộc | Quy tắc |
+| --- | --- | --- |
+| `credential_id` | Có | UUID v4, unique. |
+| `employee_id` | Có | Employee tồn tại. |
+| `device_id` | Có | Device tồn tại. |
+| `finger_id` | Có | Số template AS608. |
+| `active` | Có | Boolean. |
+| `created_at` | Có | ISO 8601. |
 
-## 6. `fingerprint_credentials`
+`(device_id, finger_id)` phải unique trong toàn sheet.
 
-**Mục đích:** ánh xạ template ID cục bộ của AS608 trên một device tới employee.
+## 7. `RfidCards` — dự phòng
 
-| Cột | Kiểu dự kiến | Null | Ràng buộc/Ghi chú |
-| --- | --- | --- | --- |
-| `id` | `BIGINT UNSIGNED` | Không | PK, auto increment. |
-| `employee_id` | `BIGINT UNSIGNED` | Không | FK tới `employees.id`. |
-| `device_id` | `VARCHAR(64)` | Không | FK tới `devices.device_id`. |
-| `finger_id` | `SMALLINT UNSIGNED` | Không | ID template do AS608 trả về. |
-| `active` | `BOOLEAN` | Không | Default `TRUE`. |
+| Cột | Bắt buộc | Quy tắc |
+| --- | --- | --- |
+| `card_id` | Có | UUID v4, unique. |
+| `employee_id` | Có | Employee tồn tại. |
+| `uid_normalized` | Có | Hex uppercase, không dấu cách/dấu phân cách, unique. |
+| `active` | Có | Boolean. |
+| `created_at` | Có | ISO 8601. |
 
-- FK: `employee_id → employees.id`, `device_id → devices.device_id`, đều
-  `ON DELETE RESTRICT`.
-- Unique bắt buộc: `uq_fingerprint_device_finger(device_id, finger_id)`.
-- Index: `idx_fingerprint_employee_active(employee_id, active)`.
+Worksheet này chỉ được giữ để tương thích cấu trúc cũ. Runtime hiện tại không
+đọc hoặc ghi dữ liệu RFID.
 
-## 7. `rfid_cards`
+## 8. `AttendanceEvents`
 
-**Mục đích:** thẻ được phép yêu cầu access; không dùng cho attendance.
+| Cột | Bắt buộc | Quy tắc |
+| --- | --- | --- |
+| `event_id` | Có | UUID v4, unique/idempotency key. |
+| `employee_id` | Có | Employee active. |
+| `device_id` | Có | Device active. |
+| `source` | Có | Runtime mới chỉ ghi `face`; giá trị `fingerprint` cũ được giữ để đọc lịch sử. |
+| `attendance_action` | Có | `CHECK_IN` hoặc `CHECK_OUT`. |
+| `confidence` | Không | Face confidence; fingerprint để rỗng. |
+| `event_time` | Có | ISO 8601 do server quyết định. |
+| `attendance_date` | Có | Ngày local `YYYY-MM-DD`. |
+| `late_minutes` | Có | Số nguyên không âm. |
+| `early_leave_minutes` | Có | Số nguyên không âm. |
+| `working_minutes` | Không | Chỉ có ở CHECK_OUT. |
 
-| Cột | Kiểu dự kiến | Null | Ràng buộc/Ghi chú |
-| --- | --- | --- | --- |
-| `id` | `BIGINT UNSIGNED` | Không | PK, auto increment. |
-| `employee_id` | `BIGINT UNSIGNED` | Không | FK tới `employees.id`. |
-| `uid_normalized` | `VARCHAR(32)` | Không | Hex uppercase, không dấu cách/dấu phân cách. |
-| `active` | `BOOLEAN` | Không | Default `TRUE`. |
-| `created_at` | `DATETIME(6)` | Không | Thời gian server. |
+`attendance.process` phải khóa, kiểm tra event replay, duplicate xuyên source
+trong 30 giây và tối đa một CHECK_IN + một CHECK_OUT mỗi employee/ngày trước
+khi append. Gửi lại cùng `event_id` trả event cũ, không tạo row mới.
 
-- FK: `employee_id → employees.id`, `ON DELETE RESTRICT`.
-- Unique bắt buộc: `uq_rfid_uid(uid_normalized)`.
-- Index: `idx_rfid_employee_active(employee_id, active)`.
+## 9. `AccessEvents`
 
-## 8. `attendance_events`
+| Cột | Bắt buộc | Quy tắc |
+| --- | --- | --- |
+| `event_id` | Có | UUID v4, unique. |
+| `employee_id` | Không | Rỗng khi UID không ánh xạ. |
+| `device_id` | Có | Device nhận event. |
+| `uid_normalized` | Có | Vân tay dùng `FINGERPRINT:{finger_id}`. |
+| `result` | Có | `GRANTED` hoặc `DENIED`. |
+| `reason` | Có | Mã lý do ổn định. |
+| `event_time` | Có | ISO 8601 thời gian server. |
+| `command_id` | Không | Cột tương thích schema cũ; để rỗng vì không dùng servo/door command. |
+| `execution_status` | Có | `AUTHORIZED_PENDING_ACTUATOR` hoặc `NOT_EXECUTED`. |
 
-**Mục đích:** bản ghi CHECK_IN/CHECK_OUT được tạo bởi face hoặc fingerprint.
+Action `access.process_fingerprint` kiểm tra device, credential và employee trong
+một idempotent write. Mỗi lần quét đều ghi `GRANTED` hoặc `DENIED`. Firmware chỉ
+được kích relay khi kết quả là `GRANTED`; relay hiện mặc định tắt cho tới khi xác
+nhận nguồn, module relay và GPIO thực tế.
 
-| Cột | Kiểu dự kiến | Null | Ràng buộc/Ghi chú |
-| --- | --- | --- | --- |
-| `id` | `BIGINT UNSIGNED` | Không | PK, auto increment. |
-| `event_id` | `CHAR(36)` | Không | UUID unique, idempotency key. |
-| `employee_id` | `BIGINT UNSIGNED` | Không | FK tới `employees.id`. |
-| `device_id` | `VARCHAR(64)` | Không | FK tới `devices.device_id`. |
-| `source` | `VARCHAR(16)` | Không | Chỉ `face` hoặc `fingerprint`. |
-| `attendance_action` | `VARCHAR(16)` | Không | `CHECK_IN` hoặc `CHECK_OUT`. |
-| `confidence` | `DECIMAL(6,5)` | Có | Face confidence; fingerprint để null. |
-| `event_time` | `DATETIME(6)` | Không | Thời gian server quyết định. |
-| `attendance_date` | `DATE` | Không | Ngày local do server suy ra từ `event_time`. |
-| `late_minutes` | `SMALLINT UNSIGNED` | Không | Default 0. |
-| `early_leave_minutes` | `SMALLINT UNSIGNED` | Không | Default 0. |
-| `working_minutes` | `SMALLINT UNSIGNED` | Có | Chỉ có ở CHECK_OUT. |
+## 10. `RequestLog`
 
-- FK: `employee_id → employees.id`, `device_id → devices.device_id`,
-  `ON DELETE RESTRICT`.
-- Unique: `uq_attendance_event_id(event_id)`.
-- Unique bảo vệ tối đa một action/ngày:
-  `uq_attendance_daily_action(employee_id, attendance_date, attendance_action)`.
-- Index: `idx_attendance_employee_time(employee_id, event_time)`,
-  `idx_attendance_date_time(attendance_date, event_time)`,
-  `idx_attendance_device_time(device_id, event_time)`.
-- `attendance_date` là cột phục vụ constraint; service phải tạo nó cùng
-  transaction từ timezone `Asia/Ho_Chi_Minh`.
+| Cột | Bắt buộc | Quy tắc |
+| --- | --- | --- |
+| `request_id` | Có | UUID v4, unique. |
+| `action` | Có | Tên action ghi đã xử lý. |
+| `response_json` | Có | JSON data thành công để trả lại khi retry. |
+| `created_at` | Có | ISO 8601. |
 
-### Transaction attendance
+Action ghi không có `event_id`, ví dụ create/update employee, kiểm tra
+`request_id` dưới `ScriptLock`. Nếu đã xử lý cùng action, trả lại kết quả cũ;
+nếu request ID đã dùng cho action khác thì trả `REQUEST_ID_CONFLICT`.
 
-1. Kiểm tra `event_id`; nếu đã có, trả kết quả cũ.
-2. Resolve employee/credential và kiểm tra employee active.
-3. Khóa các row attendance của employee trong ngày bằng transaction.
-4. Lấy event gần nhất của employee, không phân biệt source. Nếu khoảng cách dưới
-   30 giây, trả `DUPLICATE_ATTENDANCE`.
-5. Không có row → `CHECK_IN`; có một CHECK_IN → `CHECK_OUT`; đã đủ hai action →
-   `ATTENDANCE_ALREADY_COMPLETED`.
-6. Tính late/early/working bằng thời gian server và insert.
-7. Unique constraint xử lý race condition còn lại; không tạo row trùng.
+## 11. Envelope Apps Script
 
-Duplicate 30 giây không thể biểu diễn an toàn chỉ bằng unique constraint nên là
-nghiệp vụ transaction của FastAPI.
+Mọi response JSON dùng cùng dạng:
 
-## 9. `access_events`
+```json
+{
+  "success": true,
+  "data": {},
+  "error": null
+}
+```
 
-**Mục đích:** audit mọi lần quét RFID, bao gồm thẻ không tồn tại hoặc inactive.
+Lỗi dùng:
 
-| Cột | Kiểu dự kiến | Null | Ràng buộc/Ghi chú |
-| --- | --- | --- | --- |
-| `id` | `BIGINT UNSIGNED` | Không | PK, auto increment. |
-| `event_id` | `CHAR(36)` | Không | UUID unique, idempotency key. |
-| `employee_id` | `BIGINT UNSIGNED` | Có | Null khi UID không ánh xạ được. |
-| `device_id` | `VARCHAR(64)` | Không | FK tới `devices.device_id`. |
-| `uid_normalized` | `VARCHAR(32)` | Không | UID được normalize kể cả khi invalid. |
-| `result` | `VARCHAR(16)` | Không | `GRANTED` hoặc `DENIED`. |
-| `reason` | `VARCHAR(64)` | Không | Ví dụ `RFID_NOT_FOUND`, `RFID_INACTIVE`. |
-| `event_time` | `DATETIME(6)` | Không | Thời gian server. |
-| `command_id` | `CHAR(36)` | Có | Door command nếu access được cấp. |
-| `execution_status` | `VARCHAR(16)` | Có | `PUBLISHED`, `ACCEPTED`, `COMPLETED`, `REJECTED`, `FAILED`. |
+```json
+{
+  "success": false,
+  "data": null,
+  "error": {
+    "code": "STABLE_ERROR_CODE",
+    "message": "Safe message"
+  }
+}
+```
 
-- FK: `employee_id → employees.id` với `ON DELETE RESTRICT` khi có giá trị;
-  `device_id → devices.device_id` với `ON DELETE RESTRICT`.
-- Unique: `uq_access_event_id(event_id)`, `uq_access_command_id(command_id)`
-  (MySQL cho phép nhiều `NULL`).
-- Index: `idx_access_device_time(device_id, event_time)`,
-  `idx_access_employee_time(employee_id, event_time)`,
-  `idx_access_result_time(result, event_time)`,
-  `idx_access_uid_time(uid_normalized, event_time)`.
-- Thẻ không tồn tại vẫn insert `DENIED`, `employee_id = NULL`, không tạo door
-  command và không ghi attendance.
+Không trả token, embedding hàng loạt, stack trace, Spreadsheet ID hoặc Drive ID
+cho client không cần dữ liệu đó.
 
-## 10. `sync_queue` (tùy chọn)
+## 12. Dữ liệu cũ và migration
 
-**Mục đích:** outbox cho Google Sheets một chiều; chỉ tạo khi
-`ENABLE_GOOGLE_SHEETS=true`.
-
-| Cột | Kiểu dự kiến | Null | Ràng buộc/Ghi chú |
-| --- | --- | --- | --- |
-| `id` | `BIGINT UNSIGNED` | Không | PK, auto increment. |
-| `event_type` | `VARCHAR(32)` | Không | `ATTENDANCE` hoặc `ACCESS`. |
-| `event_id` | `CHAR(36)` | Không | Unique; tham chiếu logic tới event nguồn. |
-| `payload_json` | `JSON` | Không | Snapshot cần ghi ra Sheets. |
-| `status` | `VARCHAR(16)` | Không | `PENDING`, `PROCESSING`, `DONE`, `FAILED`. |
-| `attempts` | `SMALLINT UNSIGNED` | Không | Default 0. |
-| `next_retry_at` | `DATETIME(6)` | Có | Thời điểm retry. |
-| `last_error` | `VARCHAR(500)` | Có | Thông báo rút gọn, không chứa credential. |
-
-- Unique: `uq_sync_queue_event_id(event_id)`.
-- Index: `idx_sync_queue_ready(status, next_retry_at)`.
-- Row queue được tạo trong cùng transaction với event nguồn. Lỗi worker Sheets
-  không rollback hoặc sửa dữ liệu nghiệp vụ đã commit.
-
-## 11. Ràng buộc xuyên bảng
-
-- `employee_code`, `event_id`, `(device_id, finger_id)` và `uid_normalized` phải
-  unique như mô tả trên.
-- Tối đa một CHECK_IN và một CHECK_OUT mỗi employee/ngày được bảo vệ bởi service
-  transaction và unique daily-action.
-- Duplicate 30 giây áp dụng cùng employee xuyên `face` và `fingerprint`.
-- Server quyết định `event_time`; timestamp device chỉ dùng chẩn đoán.
-- RFID chỉ ghi `access_events`; kể cả access hợp lệ cũng không ghi attendance.
-- Invalid RFID phải được audit với `employee_id` nullable và kết quả `DENIED`.
+Migration sang Google Sheets + Apps Script đã hoàn tất. Mã/schema MySQL cũ đã
+được loại khỏi working tree; lịch sử Git vẫn giữ bản cũ nếu cần đối chiếu. Dữ
+liệu demo thật trên Sheets phải được tạo qua Apps Script setup hoặc API, không
+sửa tay các worksheet nghiệp vụ.

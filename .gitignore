@@ -1,6 +1,7 @@
 # Local secrets
 firmware/secrets.py
 .env
+google_apps_script/.clasp.json
 
 # Python environments and caches
 .venv/

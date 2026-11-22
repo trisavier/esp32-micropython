@@ -1,26 +1,35 @@
-"""OpenCV YuNet/SFace enrollment and recognition for Stage 6."""
+"""OpenCV YuNet/SFace enrollment and recognition backed by Apps Script."""
 
 from __future__ import annotations
 
+import base64
+import binascii
+from collections import OrderedDict
 from functools import lru_cache
-from threading import Lock
-from typing import Any, Sequence
+from threading import Lock, RLock
+from time import monotonic
+from typing import Any, Callable, Sequence, TypeVar
+from uuid import uuid4
 
 import cv2
 import numpy as np
 
-from backend.attendance_service import (
-    find_attendance_by_event_id,
-    process_attendance,
-)
+from backend.attendance_service import process_attendance
 from backend.config import get_settings
-from backend.database import database_cursor
 from backend.schemas import AttendanceEventInput, FaceRecognitionMetadata
+from backend.sheets_repository import (
+    SheetsRepository,
+    SheetsRepositoryConnectionError,
+    SheetsRepositoryProtocolError,
+    SheetsRepositoryResponseError,
+)
 
 
 EMBEDDING_DIMENSION = 128
+EMBEDDING_BYTES = EMBEDDING_DIMENSION * np.dtype("<f4").itemsize
 MIN_ENROLLMENT_IMAGES = 3
 MAX_ENROLLMENT_IMAGES = 5
+ResultT = TypeVar("ResultT")
 
 
 class FaceServiceError(RuntimeError):
@@ -55,6 +64,11 @@ class FaceDeviceInactiveError(FaceServiceError):
     status_code = 409
 
 
+class FaceNotRecognizedError(FaceServiceError):
+    code = "NOT_RECOGNIZED"
+    status_code = 404
+
+
 class NoFaceError(FaceServiceError):
     code = "NO_FACE"
     status_code = 422
@@ -65,19 +79,28 @@ class MultipleFacesError(FaceServiceError):
     status_code = 422
 
 
-class FaceNotRecognizedError(FaceServiceError):
-    code = "NOT_RECOGNIZED"
-    status_code = 404
-
-
 class FaceModelUnavailableError(FaceServiceError):
     code = "FACE_MODEL_UNAVAILABLE"
+    status_code = 503
+
+
+class FaceStorageUnavailableError(FaceServiceError):
+    code = "STORAGE_UNAVAILABLE"
     status_code = 503
 
 
 class FaceModelDataError(FaceServiceError):
     code = "INTERNAL_ERROR"
     status_code = 500
+
+
+REPOSITORY_ERRORS: dict[str, type[FaceServiceError]] = {
+    "VALIDATION_ERROR": FaceValidationError,
+    "EMPLOYEE_NOT_FOUND": FaceEmployeeNotFoundError,
+    "EMPLOYEE_INACTIVE": FaceEmployeeInactiveError,
+    "DEVICE_NOT_FOUND": FaceDeviceNotFoundError,
+    "DEVICE_INACTIVE": FaceDeviceInactiveError,
+}
 
 
 class OpenCVFaceEngine:
@@ -87,19 +110,14 @@ class OpenCVFaceEngine:
         settings = get_settings()
         missing = [
             path
-            for path in (
-                settings.face_detector_model,
-                settings.face_recognizer_model,
-            )
+            for path in (settings.face_detector_model, settings.face_recognizer_model)
             if not path.is_file()
         ]
         if missing:
             raise FaceModelUnavailableError(
                 "Face models are missing; run python -m backend.download_face_models"
             )
-        if not hasattr(cv2, "FaceDetectorYN") or not hasattr(
-            cv2, "FaceRecognizerSF"
-        ):
+        if not hasattr(cv2, "FaceDetectorYN") or not hasattr(cv2, "FaceRecognizerSF"):
             raise FaceModelUnavailableError(
                 "Installed OpenCV does not provide FaceDetectorYN/FaceRecognizerSF"
             )
@@ -113,8 +131,7 @@ class OpenCVFaceEngine:
                 5000,
             )
             self._recognizer = cv2.FaceRecognizerSF.create(
-                str(settings.face_recognizer_model),
-                "",
+                str(settings.face_recognizer_model), ""
             )
         except cv2.error as exc:
             raise FaceModelUnavailableError(
@@ -151,6 +168,27 @@ class OpenCVFaceEngine:
         return _normalize_embedding(feature)
 
 
+def _repository() -> SheetsRepository:
+    """Return a fresh stateless Apps Script client; kept as a test seam."""
+    return SheetsRepository()
+
+
+def _call_repository(callback: Callable[[SheetsRepository], ResultT]) -> ResultT:
+    try:
+        return callback(_repository())
+    except SheetsRepositoryResponseError as exc:
+        error_type = REPOSITORY_ERRORS.get(exc.code, FaceServiceError)
+        raise error_type(exc.message) from exc
+    except (
+        SheetsRepositoryConnectionError,
+        SheetsRepositoryProtocolError,
+        ValueError,
+    ) as exc:
+        raise FaceStorageUnavailableError(
+            "Google Sheets face persistence is currently unavailable"
+        ) from exc
+
+
 def _decode_jpeg(image_bytes: bytes) -> np.ndarray:
     settings = get_settings()
     if not image_bytes:
@@ -180,14 +218,45 @@ def _normalize_embedding(feature: Any) -> np.ndarray:
     norm = float(np.linalg.norm(embedding))
     if norm <= 0:
         raise FaceModelDataError("Embedding has zero norm")
-    return embedding / norm
+    return np.asarray(embedding / norm, dtype=np.float32)
 
 
-def _deserialize_embedding(blob: bytes) -> np.ndarray:
-    expected_bytes = EMBEDDING_DIMENSION * np.dtype(np.float32).itemsize
-    if len(blob) != expected_bytes:
+def serialize_embedding_base64(feature: Any) -> str:
+    """Encode one normalized 128-float vector as little-endian float32 Base64."""
+    embedding = np.asarray(feature, dtype=np.float32).reshape(-1).copy()
+    if embedding.size != EMBEDDING_DIMENSION:
+        raise FaceModelDataError("Face embedding has an invalid dimension")
+    if not np.isfinite(embedding).all():
+        raise FaceModelDataError("Embedding contains non-finite values")
+    norm = float(np.linalg.norm(embedding))
+    if norm <= 0:
+        raise FaceModelDataError("Embedding has zero norm")
+    if not np.isclose(norm, 1.0, rtol=1e-5, atol=1e-6):
+        embedding = np.asarray(embedding / norm, dtype=np.float32)
+    raw = np.asarray(embedding, dtype="<f4").tobytes(order="C")
+    if len(raw) != EMBEDDING_BYTES:
+        raise FaceModelDataError("Face embedding serialization has an invalid size")
+    return base64.b64encode(raw).decode("ascii")
+
+
+def deserialize_embedding_base64(value: Any) -> np.ndarray:
+    """Strictly decode and validate one stored little-endian SFace vector."""
+    if not isinstance(value, str) or not value:
+        raise FaceModelDataError("Stored face embedding is not Base64 text")
+    try:
+        raw = base64.b64decode(value, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise FaceModelDataError("Stored face embedding is invalid Base64") from exc
+    if len(raw) != EMBEDDING_BYTES:
         raise FaceModelDataError("Stored face embedding has an invalid size")
-    return _normalize_embedding(np.frombuffer(blob, dtype=np.float32))
+    embedding = np.frombuffer(raw, dtype="<f4").astype(np.float32, copy=True)
+    if not np.isfinite(embedding).all():
+        raise FaceModelDataError("Stored face embedding contains non-finite values")
+    norm = float(np.linalg.norm(embedding))
+    if not np.isclose(norm, 1.0, rtol=1e-4, atol=1e-5):
+        raise FaceModelDataError("Stored face embedding is not normalized")
+    embedding.setflags(write=False)
+    return embedding
 
 
 @lru_cache(maxsize=1)
@@ -197,33 +266,100 @@ def get_face_engine() -> OpenCVFaceEngine:
 
 
 def extract_face_embedding(image_bytes: bytes) -> np.ndarray:
-    """Extraction seam kept small so transaction tests can avoid real photos."""
+    """Extraction seam kept small so service tests can avoid real photos."""
     return get_face_engine().extract_embedding(image_bytes)
 
 
-def _require_employee(cursor: Any, employee_id: int, *, for_update: bool) -> None:
-    query = "SELECT id, active FROM employees WHERE id = %s"
-    if for_update:
-        query += " FOR UPDATE"
-    cursor.execute(query, (employee_id,))
-    employee = cursor.fetchone()
-    if employee is None:
-        raise FaceEmployeeNotFoundError(f"Employee {employee_id} does not exist")
-    if not employee["active"]:
-        raise FaceEmployeeInactiveError(f"Employee {employee_id} is inactive")
+_PROFILE_CACHE_LOCK = RLock()
+_PROFILE_CACHE_MODEL: str | None = None
+_PROFILE_CACHE_EXPIRES_AT = 0.0
+_PROFILE_CACHE: tuple[tuple[int, np.ndarray], ...] = ()
+_EVENT_CACHE_LOCK = RLock()
+_EVENT_CACHE_MAX_ITEMS = 128
+_EVENT_CACHE: OrderedDict[str, dict[str, Any]] = OrderedDict()
 
 
-def _require_device(device_id: str) -> None:
-    with database_cursor() as cursor:
-        cursor.execute(
-            "SELECT active FROM devices WHERE device_id = %s",
-            (device_id,),
+def clear_face_profile_cache() -> None:
+    """Invalidate the process-local active profile cache."""
+    global _PROFILE_CACHE_MODEL, _PROFILE_CACHE_EXPIRES_AT, _PROFILE_CACHE
+    with _PROFILE_CACHE_LOCK:
+        _PROFILE_CACHE_MODEL = None
+        _PROFILE_CACHE_EXPIRES_AT = 0.0
+        _PROFILE_CACHE = ()
+
+
+def clear_face_event_cache() -> None:
+    """Clear process-local replay results; Apps Script remains authoritative."""
+    with _EVENT_CACHE_LOCK:
+        _EVENT_CACHE.clear()
+
+
+def _cached_event(event_id: str) -> dict[str, Any] | None:
+    with _EVENT_CACHE_LOCK:
+        result = _EVENT_CACHE.get(event_id)
+        if result is None:
+            return None
+        _EVENT_CACHE.move_to_end(event_id)
+        return dict(result)
+
+
+def _cache_event(event_id: str, result: dict[str, Any]) -> None:
+    with _EVENT_CACHE_LOCK:
+        _EVENT_CACHE[event_id] = dict(result)
+        _EVENT_CACHE.move_to_end(event_id)
+        while len(_EVENT_CACHE) > _EVENT_CACHE_MAX_ITEMS:
+            _EVENT_CACHE.popitem(last=False)
+
+
+def _active_profiles() -> tuple[tuple[int, np.ndarray], ...]:
+    global _PROFILE_CACHE_MODEL, _PROFILE_CACHE_EXPIRES_AT, _PROFILE_CACHE
+    settings = get_settings()
+    now = monotonic()
+    with _PROFILE_CACHE_LOCK:
+        if (
+            _PROFILE_CACHE_MODEL == settings.face_model_name
+            and now < _PROFILE_CACHE_EXPIRES_AT
+        ):
+            return _PROFILE_CACHE
+
+        result = _call_repository(
+            lambda repository: repository.list_active_face_profiles(
+                model_name=settings.face_model_name
+            )
         )
-        device = cursor.fetchone()
-    if device is None:
-        raise FaceDeviceNotFoundError(f"Device {device_id!r} does not exist")
-    if not device["active"]:
-        raise FaceDeviceInactiveError(f"Device {device_id!r} is inactive")
+        try:
+            items = result["items"]
+            if not isinstance(items, list):
+                raise TypeError("items is not a list")
+            loaded: list[tuple[int, np.ndarray]] = []
+            for item in items:
+                employee_id = int(item["employee_id"])
+                if employee_id < 1 or str(item["model_name"]) != settings.face_model_name:
+                    raise ValueError("invalid active face record")
+                loaded.append(
+                    (employee_id, deserialize_embedding_base64(item["embedding_base64"]))
+                )
+        except (KeyError, TypeError, ValueError) as exc:
+            raise FaceModelDataError(
+                "Apps Script returned invalid active face profiles"
+            ) from exc
+
+        _PROFILE_CACHE = tuple(loaded)
+        _PROFILE_CACHE_MODEL = settings.face_model_name
+        _PROFILE_CACHE_EXPIRES_AT = now + settings.face_cache_ttl_seconds
+        return _PROFILE_CACHE
+
+
+def warm_face_runtime() -> dict[str, int]:
+    """Load ONNX models and active profiles while the operator aligns a face."""
+    get_face_engine()
+    return {"active_profiles": len(_active_profiles())}
+
+
+def _require_employee_active(employee_id: int) -> None:
+    employee = _call_repository(lambda repository: repository.get_employee(employee_id))
+    if not bool(employee.get("active")):
+        raise FaceEmployeeInactiveError(f"Employee {employee_id} is inactive")
 
 
 def enroll_face(employee_id: int, images: Sequence[bytes]) -> dict[str, Any]:
@@ -231,75 +367,79 @@ def enroll_face(employee_id: int, images: Sequence[bytes]) -> dict[str, Any]:
     if not MIN_ENROLLMENT_IMAGES <= len(images) <= MAX_ENROLLMENT_IMAGES:
         raise FaceValidationError("Enrollment requires between 3 and 5 JPEG files")
 
-    with database_cursor() as cursor:
-        _require_employee(cursor, employee_id, for_update=False)
-
-    embeddings = [extract_face_embedding(image) for image in images]
+    _require_employee_active(employee_id)
+    embeddings: list[np.ndarray] = []
+    for index, image in enumerate(images, start=1):
+        try:
+            embeddings.append(extract_face_embedding(image))
+        except (NoFaceError, MultipleFacesError) as exc:
+            raise type(exc)(
+                f"Enrollment image {index}/{len(images)}: {exc}"
+            ) from exc
     settings = get_settings()
-    with database_cursor(commit=True) as cursor:
-        _require_employee(cursor, employee_id, for_update=True)
-        cursor.execute(
-            "UPDATE face_profiles SET active = FALSE "
-            "WHERE employee_id = %s AND active = TRUE",
-            (employee_id,),
+    enrollment_id = str(uuid4())
+    profiles = [
+        {
+            "profile_id": str(uuid4()),
+            "profile_index": index,
+            "embedding_base64": serialize_embedding_base64(embedding),
+        }
+        for index, embedding in enumerate(embeddings, start=1)
+    ]
+    result = _call_repository(
+        lambda repository: repository.replace_face_profiles(
+            employee_id=employee_id,
+            enrollment_id=enrollment_id,
+            model_name=settings.face_model_name,
+            profiles=profiles,
+            request_id=str(uuid4()),
         )
-        cursor.executemany(
-            """
-            INSERT INTO face_profiles (employee_id, embedding, model_name, active)
-            VALUES (%s, %s, %s, TRUE)
-            """,
-            [
-                (employee_id, embedding.astype(np.float32).tobytes(), settings.face_model_name)
-                for embedding in embeddings
-            ],
-        )
-
-    return {
-        "employee_id": employee_id,
-        "model_name": settings.face_model_name,
-        "accepted_images": len(embeddings),
-        "profile_active": True,
-    }
+    )
+    clear_face_profile_cache()
+    try:
+        return {
+            "employee_id": int(result["employee_id"]),
+            "model_name": str(result["model_name"]),
+            "accepted_images": int(result["accepted_images"]),
+            "profile_active": bool(result["profile_active"]),
+        }
+    except (KeyError, TypeError, ValueError) as exc:
+        raise FaceServiceError(
+            "Apps Script returned an invalid face enrollment result"
+        ) from exc
 
 
 def delete_face_profiles(employee_id: int) -> dict[str, int]:
-    """Idempotently deactivate active profiles without deleting the employee."""
-    with database_cursor(commit=True) as cursor:
-        _require_employee(cursor, employee_id, for_update=True)
-        cursor.execute(
-            "UPDATE face_profiles SET active = FALSE "
-            "WHERE employee_id = %s AND active = TRUE",
-            (employee_id,),
+    """Idempotently clear the active pointer without deleting audit rows."""
+    result = _call_repository(
+        lambda repository: repository.delete_face_profiles(
+            employee_id, request_id=str(uuid4())
         )
-        deleted_profiles = int(cursor.rowcount)
-    return {"employee_id": employee_id, "deleted_profiles": deleted_profiles}
+    )
+    clear_face_profile_cache()
+    try:
+        return {
+            "employee_id": int(result["employee_id"]),
+            "deleted_profiles": int(result["deleted_profiles"]),
+        }
+    except (KeyError, TypeError, ValueError) as exc:
+        raise FaceServiceError(
+            "Apps Script returned an invalid face deletion result"
+        ) from exc
 
 
 def _match_employee(query_embedding: np.ndarray) -> tuple[int, float]:
     settings = get_settings()
-    with database_cursor() as cursor:
-        cursor.execute(
-            """
-            SELECT fp.employee_id, fp.embedding
-            FROM face_profiles AS fp
-            JOIN employees AS e ON e.id = fp.employee_id
-            WHERE fp.active = TRUE
-              AND fp.model_name = %s
-              AND e.active = TRUE
-            """,
-            (settings.face_model_name,),
-        )
-        profiles = cursor.fetchall()
+    profiles = _active_profiles()
     if not profiles:
         raise FaceNotRecognizedError("No active face profile matched the JPEG")
 
     best_employee_id: int | None = None
     best_score = -1.0
-    for profile in profiles:
-        stored = _deserialize_embedding(profile["embedding"])
+    for employee_id, stored in profiles:
         score = float(np.dot(query_embedding, stored))
         if score > best_score:
-            best_employee_id = int(profile["employee_id"])
+            best_employee_id = employee_id
             best_score = score
 
     if best_employee_id is None or best_score < settings.face_recognition_threshold:
@@ -313,7 +453,7 @@ def recognize_face(
 ) -> dict[str, Any]:
     """Recognize one face and delegate all attendance rules to AttendanceService."""
     event_id = str(metadata.event_id)
-    existing = find_attendance_by_event_id(event_id)
+    existing = _cached_event(event_id)
     if existing is not None:
         if existing["source"] != "face" or existing["device_id"] != metadata.device_id:
             raise FaceValidationError(
@@ -321,7 +461,6 @@ def recognize_face(
             )
         return existing
 
-    _require_device(metadata.device_id)
     query_embedding = extract_face_embedding(image_bytes)
     employee_id, confidence = _match_employee(query_embedding)
     result = process_attendance(
@@ -337,4 +476,5 @@ def recognize_face(
         raise FaceValidationError(
             "event_id is already associated with another attendance request"
         )
+    _cache_event(event_id, result)
     return result

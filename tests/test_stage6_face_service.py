@@ -1,31 +1,37 @@
-"""Stage 6 Face AI contract, model, and real-MySQL tests."""
+"""Stage 6 Face AI contract and Apps Script-backed service tests."""
 
+import base64
 import os
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from uuid import UUID, uuid4
 
 import cv2
 import numpy as np
 from pydantic import ValidationError
 
+from backend import face_service
 from backend.config import get_settings
-from backend.database import database_cursor
 from backend.face_service import (
     FaceEmployeeInactiveError,
+    FaceModelDataError,
     FaceNotRecognizedError,
     FaceValidationError,
     NoFaceError,
+    clear_face_event_cache,
+    clear_face_profile_cache,
     delete_face_profiles,
+    deserialize_embedding_base64,
     enroll_face,
     get_face_engine,
     recognize_face,
+    serialize_embedding_base64,
+    warm_face_runtime,
 )
 from backend.main import FACE_TEST_PAGE, app, face_test_page
 from backend.schemas import FaceRecognitionMetadata
 
 
-MYSQL_TESTS_ENABLED = os.getenv("RUN_MYSQL_INTEGRATION_TESTS") == "1"
 MODEL_TESTS_ENABLED = os.getenv("RUN_FACE_MODEL_TESTS") == "1"
 
 
@@ -35,8 +41,23 @@ def embedding(index: int) -> np.ndarray:
     return result
 
 
+def active_profile(employee_id: int, vector: np.ndarray) -> dict:
+    return {
+        "profile_id": str(uuid4()),
+        "enrollment_id": str(uuid4()),
+        "employee_id": employee_id,
+        "profile_index": 1,
+        "embedding_base64": serialize_embedding_base64(vector),
+        "model_name": get_settings().face_model_name,
+    }
+
+
 class Stage6FaceContractTests(unittest.TestCase):
-    """Validate routes, UUID rules, and request-size rules without MySQL."""
+    """Validate routes, UUID rules, upload limits, and embedding format."""
+
+    def tearDown(self) -> None:
+        clear_face_profile_cache()
+        clear_face_event_cache()
 
     def test_face_routes_are_registered(self) -> None:
         routes = {
@@ -91,6 +112,170 @@ class Stage6FaceContractTests(unittest.TestCase):
         with self.assertRaisesRegex(FaceValidationError, "between 3 and 5"):
             enroll_face(1, [b"one", b"two"])
 
+    def test_embedding_round_trip_is_exact_little_endian_float32(self) -> None:
+        source = np.arange(1, 129, dtype=np.float32)
+        source /= np.linalg.norm(source)
+        encoded = serialize_embedding_base64(source)
+        raw = base64.b64decode(encoded)
+        restored = deserialize_embedding_base64(encoded)
+
+        self.assertEqual(512, len(raw))
+        self.assertEqual(source.astype("<f4").tobytes(), raw)
+        np.testing.assert_array_equal(source, restored)
+
+    def test_embedding_decoder_rejects_wrong_size_and_non_finite_values(self) -> None:
+        with self.assertRaises(FaceModelDataError):
+            deserialize_embedding_base64(base64.b64encode(b"short").decode("ascii"))
+        invalid = embedding(0)
+        invalid[1] = np.nan
+        encoded = base64.b64encode(invalid.astype("<f4").tobytes()).decode("ascii")
+        with self.assertRaises(FaceModelDataError):
+            deserialize_embedding_base64(encoded)
+
+
+class Stage6FaceAppsScriptServiceTests(unittest.TestCase):
+    """Verify enrollment, cache, matching, deletion, and attendance boundaries."""
+
+    def setUp(self) -> None:
+        clear_face_profile_cache()
+        clear_face_event_cache()
+        self.repository = Mock()
+        self.repository.get_employee.return_value = {"id": 12, "active": True}
+        self.repository.get_device.return_value = {
+            "device_id": "esp32-s3-cam-01",
+            "active": True,
+        }
+
+    def tearDown(self) -> None:
+        clear_face_profile_cache()
+        clear_face_event_cache()
+
+    def metadata(self, *, event_id=None) -> FaceRecognitionMetadata:
+        return FaceRecognitionMetadata(
+            device_id="esp32-s3-cam-01",
+            event_id=event_id or uuid4(),
+            correlation_id=uuid4(),
+        )
+
+    def test_enrollment_sends_three_base64_profiles_and_invalidates_cache(self) -> None:
+        self.repository.replace_face_profiles.return_value = {
+            "employee_id": 12,
+            "model_name": get_settings().face_model_name,
+            "accepted_images": 3,
+            "profile_active": True,
+        }
+        with (
+            patch("backend.face_service._repository", return_value=self.repository),
+            patch(
+                "backend.face_service.extract_face_embedding",
+                side_effect=[embedding(0), embedding(1), embedding(2)],
+            ),
+        ):
+            result = enroll_face(12, [b"a", b"b", b"c"])
+
+        self.assertEqual(3, result["accepted_images"])
+        call = self.repository.replace_face_profiles.call_args.kwargs
+        self.assertEqual(12, call["employee_id"])
+        self.assertEqual([1, 2, 3], [item["profile_index"] for item in call["profiles"]])
+        for item in call["profiles"]:
+            self.assertEqual(512, len(base64.b64decode(item["embedding_base64"])))
+
+    def test_failed_extraction_does_not_write_partial_profiles(self) -> None:
+        with (
+            patch("backend.face_service._repository", return_value=self.repository),
+            patch(
+                "backend.face_service.extract_face_embedding",
+                side_effect=[embedding(0), NoFaceError("no face")],
+            ),
+        ):
+            with self.assertRaisesRegex(NoFaceError, "image 2/3"):
+                enroll_face(12, [b"a", b"b", b"c"])
+        self.repository.replace_face_profiles.assert_not_called()
+
+    def test_inactive_employee_cannot_enroll(self) -> None:
+        self.repository.get_employee.return_value = {"id": 12, "active": False}
+        with patch("backend.face_service._repository", return_value=self.repository):
+            with self.assertRaises(FaceEmployeeInactiveError):
+                enroll_face(12, [b"a", b"b", b"c"])
+
+    def test_active_profile_cache_avoids_reloading_each_match(self) -> None:
+        self.repository.list_active_face_profiles.return_value = {
+            "items": [active_profile(12, embedding(0))],
+            "total": 1,
+        }
+        with patch("backend.face_service._repository", return_value=self.repository):
+            self.assertEqual(12, face_service._match_employee(embedding(0))[0])
+            self.assertEqual(12, face_service._match_employee(embedding(0))[0])
+        self.repository.list_active_face_profiles.assert_called_once()
+
+    def test_preview_warmup_loads_models_and_active_profiles(self) -> None:
+        with (
+            patch("backend.face_service.get_face_engine") as engine,
+            patch(
+                "backend.face_service._active_profiles",
+                return_value=((12, embedding(0)),),
+            ) as profiles,
+        ):
+            self.assertEqual({"active_profiles": 1}, warm_face_runtime())
+        engine.assert_called_once_with()
+        profiles.assert_called_once_with()
+
+    def test_unmatched_embedding_is_not_recognized(self) -> None:
+        self.repository.list_active_face_profiles.return_value = {
+            "items": [active_profile(12, embedding(0))],
+            "total": 1,
+        }
+        with patch("backend.face_service._repository", return_value=self.repository):
+            with self.assertRaises(FaceNotRecognizedError):
+                face_service._match_employee(embedding(1))
+
+    def test_delete_is_delegated_and_cache_is_refreshed_on_next_match(self) -> None:
+        self.repository.delete_face_profiles.return_value = {
+            "employee_id": 12,
+            "deleted_profiles": 3,
+        }
+        self.repository.list_active_face_profiles.return_value = {
+            "items": [active_profile(12, embedding(0))],
+            "total": 1,
+        }
+        with patch("backend.face_service._repository", return_value=self.repository):
+            face_service._match_employee(embedding(0))
+            result = delete_face_profiles(12)
+            face_service._match_employee(embedding(0))
+        self.assertEqual(3, result["deleted_profiles"])
+        self.assertEqual(2, self.repository.list_active_face_profiles.call_count)
+
+    def test_recognition_creates_attendance_and_replay_skips_ai(self) -> None:
+        event_id = uuid4()
+        metadata = self.metadata(event_id=event_id)
+        attendance = {
+            "event_id": str(event_id),
+            "employee": {"id": 12, "employee_code": "NV012", "full_name": "Demo"},
+            "device_id": metadata.device_id,
+            "source": "face",
+            "attendance_action": "CHECK_IN",
+            "confidence": 1.0,
+            "event_time": "2026-11-13T08:00:00+07:00",
+            "late_minutes": 0,
+            "early_leave_minutes": 0,
+            "working_minutes": None,
+        }
+        with (
+            patch("backend.face_service._repository", return_value=self.repository),
+            patch("backend.face_service.extract_face_embedding", return_value=embedding(0)),
+            patch("backend.face_service._match_employee", return_value=(12, 1.0)),
+            patch("backend.face_service.process_attendance", return_value=attendance) as process,
+        ):
+            result = recognize_face(metadata, b"recognized")
+        self.assertEqual("CHECK_IN", result["attendance_action"])
+        process.assert_called_once()
+
+        with patch(
+            "backend.face_service.extract_face_embedding",
+            side_effect=AssertionError("AI must not run for process-local replay"),
+        ):
+            self.assertEqual(attendance, recognize_face(metadata, b"not-a-jpeg"))
+
 
 @unittest.skipUnless(MODEL_TESTS_ENABLED, "Face model tests are opt-in")
 class Stage6FaceModelTests(unittest.TestCase):
@@ -106,166 +291,6 @@ class Stage6FaceModelTests(unittest.TestCase):
 
         with self.assertRaises(NoFaceError):
             get_face_engine().extract_embedding(jpeg.tobytes())
-
-
-@unittest.skipUnless(MYSQL_TESTS_ENABLED, "MySQL integration tests are opt-in")
-class Stage6FaceMySQLTests(unittest.TestCase):
-    """Exercise profile and attendance integration on the local MySQL database."""
-
-    def setUp(self) -> None:
-        suffix = uuid4().hex[:12].upper()
-        self.employee_code = f"S6E{suffix}"
-        self.device_id = f"stage6-device-{suffix.lower()}"
-        with database_cursor(commit=True) as cursor:
-            cursor.execute(
-                "INSERT INTO employees (employee_code, full_name, active) "
-                "VALUES (%s, %s, TRUE)",
-                (self.employee_code, "Stage 6 Face Test"),
-            )
-            self.employee_id = int(cursor.lastrowid)
-            cursor.execute(
-                "INSERT INTO devices (device_id, name, active, status) "
-                "VALUES (%s, %s, TRUE, 'UNKNOWN')",
-                (self.device_id, "Stage 6 Test Device"),
-            )
-
-    def tearDown(self) -> None:
-        with database_cursor(commit=True) as cursor:
-            cursor.execute(
-                "DELETE FROM attendance_events WHERE employee_id = %s",
-                (self.employee_id,),
-            )
-            cursor.execute(
-                "DELETE FROM face_profiles WHERE employee_id = %s",
-                (self.employee_id,),
-            )
-            cursor.execute(
-                "DELETE FROM devices WHERE device_id = %s",
-                (self.device_id,),
-            )
-            cursor.execute(
-                "DELETE FROM employees WHERE id = %s",
-                (self.employee_id,),
-            )
-
-    def metadata(self, *, event_id=None) -> FaceRecognitionMetadata:
-        return FaceRecognitionMetadata(
-            device_id=self.device_id,
-            event_id=event_id or uuid4(),
-            correlation_id=uuid4(),
-        )
-
-    def test_enrollment_replaces_active_profiles_and_delete_is_idempotent(self) -> None:
-        with patch(
-            "backend.face_service.extract_face_embedding",
-            side_effect=[embedding(0), embedding(1), embedding(2)],
-        ):
-            first = enroll_face(self.employee_id, [b"a", b"b", b"c"])
-
-        self.assertEqual(3, first["accepted_images"])
-        self.assertTrue(first["profile_active"])
-        with database_cursor() as cursor:
-            cursor.execute(
-                "SELECT COUNT(*) AS total, SUM(active) AS active_total, "
-                "MIN(OCTET_LENGTH(embedding)) AS embedding_bytes "
-                "FROM face_profiles WHERE employee_id = %s",
-                (self.employee_id,),
-            )
-            first_counts = cursor.fetchone()
-        self.assertEqual(3, int(first_counts["total"]))
-        self.assertEqual(3, int(first_counts["active_total"]))
-        self.assertEqual(512, int(first_counts["embedding_bytes"]))
-
-        with patch(
-            "backend.face_service.extract_face_embedding",
-            return_value=embedding(0),
-        ):
-            enroll_face(self.employee_id, [b"d", b"e", b"f"])
-
-        with database_cursor() as cursor:
-            cursor.execute(
-                "SELECT COUNT(*) AS total, SUM(active) AS active_total "
-                "FROM face_profiles WHERE employee_id = %s",
-                (self.employee_id,),
-            )
-            replaced_counts = cursor.fetchone()
-        self.assertEqual(6, int(replaced_counts["total"]))
-        self.assertEqual(3, int(replaced_counts["active_total"]))
-
-        self.assertEqual(3, delete_face_profiles(self.employee_id)["deleted_profiles"])
-        self.assertEqual(0, delete_face_profiles(self.employee_id)["deleted_profiles"])
-
-    def test_failed_extraction_does_not_write_partial_profiles(self) -> None:
-        with patch(
-            "backend.face_service.extract_face_embedding",
-            side_effect=[embedding(0), NoFaceError("no face")],
-        ):
-            with self.assertRaises(NoFaceError):
-                enroll_face(self.employee_id, [b"a", b"b", b"c"])
-
-        with database_cursor() as cursor:
-            cursor.execute(
-                "SELECT COUNT(*) AS total FROM face_profiles WHERE employee_id = %s",
-                (self.employee_id,),
-            )
-            self.assertEqual(0, int(cursor.fetchone()["total"]))
-
-    def test_recognition_creates_attendance_and_replay_skips_ai(self) -> None:
-        with patch(
-            "backend.face_service.extract_face_embedding",
-            return_value=embedding(0),
-        ):
-            enroll_face(self.employee_id, [b"a", b"b", b"c"])
-
-        event_id = uuid4()
-        metadata = self.metadata(event_id=event_id)
-        with patch(
-            "backend.face_service.extract_face_embedding",
-            return_value=embedding(0),
-        ):
-            first = recognize_face(metadata, b"recognized")
-
-        self.assertEqual("face", first["source"])
-        self.assertEqual("CHECK_IN", first["attendance_action"])
-        self.assertEqual(self.employee_id, first["employee"]["id"])
-        self.assertAlmostEqual(1.0, first["confidence"], places=5)
-
-        with patch(
-            "backend.face_service.extract_face_embedding",
-            side_effect=AssertionError("AI must not run for an idempotent replay"),
-        ):
-            replay = recognize_face(metadata, b"not-even-a-jpeg")
-        self.assertEqual(first, replay)
-
-        with database_cursor() as cursor:
-            cursor.execute(
-                "SELECT COUNT(*) AS total FROM attendance_events WHERE event_id = %s",
-                (str(event_id),),
-            )
-            self.assertEqual(1, int(cursor.fetchone()["total"]))
-
-    def test_unmatched_embedding_is_not_recognized(self) -> None:
-        with patch(
-            "backend.face_service.extract_face_embedding",
-            return_value=embedding(0),
-        ):
-            enroll_face(self.employee_id, [b"a", b"b", b"c"])
-
-        with patch(
-            "backend.face_service.extract_face_embedding",
-            return_value=embedding(1),
-        ):
-            with self.assertRaises(FaceNotRecognizedError):
-                recognize_face(self.metadata(), b"stranger")
-
-    def test_inactive_employee_cannot_enroll(self) -> None:
-        with database_cursor(commit=True) as cursor:
-            cursor.execute(
-                "UPDATE employees SET active = FALSE WHERE id = %s",
-                (self.employee_id,),
-            )
-        with self.assertRaises(FaceEmployeeInactiveError):
-            enroll_face(self.employee_id, [b"a", b"b", b"c"])
 
 
 if __name__ == "__main__":

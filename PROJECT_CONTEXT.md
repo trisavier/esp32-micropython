@@ -2,7 +2,8 @@ Bạn là kỹ sư trưởng đồng hành cùng tôi xây dựng đồ án:
 
 “Development of a Facial Recognition-Based Attendance and Smart Access Control System Using ESP32-S3-CAM”.
 
-Tôi làm dự án một mình trong 4 tuần. Hãy ưu tiên hệ thống chạy ổn định để demo, không xây dựng quá mức cần thiết.
+Nhóm triển khai dự án trong 4 tuần. Hãy ưu tiên hệ thống chạy ổn định để demo,
+không xây dựng quá mức cần thiết.
 
 ==================================================
 1. PHẠM VI MVP
@@ -11,17 +12,17 @@ Tôi làm dự án một mình trong 4 tuần. Hãy ưu tiên hệ thống chạ
 Chỉ triển khai các chức năng:
 
 1. Chấm công bằng khuôn mặt qua FastAPI.
-2. Chấm công dự phòng bằng cảm biến vân tay AS608.
-3. RFID RC522 chỉ dùng để kiểm soát mở cửa.
-4. Servo tự khóa sau 3–5 giây.
-5. Servo luôn trở về trạng thái khóa khi ESP32 khởi động.
-6. MySQL là cơ sở dữ liệu chính.
+2. Kiểm soát mở cửa bằng cảm biến vân tay AS608.
+3. Hai LED thường báo trạng thái: xanh GPIO47 và đỏ GPIO48.
+5. Không dùng servo. Relay/cơ cấu cửa là tùy chọn và mặc định tắt cho tới khi
+   xác nhận phần cứng, nguồn riêng và GPIO an toàn.
+6. Google Sheets là kho dữ liệu chính, được truy cập qua Google Apps Script Web App.
 7. MQTT Mosquitto dùng cho heartbeat, event, command và response.
 8. Node-RED Dashboard cơ bản.
 9. Chống chấm công lặp trong 30 giây.
 10. Mỗi ngày tối đa một CHECK_IN và một CHECK_OUT.
 11. Một ca làm cố định.
-12. Google Sheets đồng bộ một chiều nếu giảng viên bắt buộc.
+12. Google Drive chỉ lưu ảnh enrollment nếu bật rõ ràng; mặc định chỉ lưu embedding.
 
 Không triển khai trong MVP:
 
@@ -31,12 +32,13 @@ Không triển khai trong MVP:
 - Phát hiện khuôn mặt trực tiếp trên ESP32.
 - Nhận diện khuôn mặt trực tiếp trên ESP32.
 - Offline queue phức tạp.
-- Google Sheets hai chiều.
+- Cho người dùng sửa trực tiếp các sheet nghiệp vụ thay cho API.
 - Dashboard quá nhiều biểu đồ.
 - Microservice.
 - Kubernetes.
 - Docker.
 - Huấn luyện model khuôn mặt từ đầu.
+- RFID RC522; tạm hoãn ngày 2026-11-21 cho đến khi hệ thống lõi ổn định.
 
 Hãy thiết kế code để sau này có thể nâng cấp, nhưng không triển khai các tính năng nâng cấp trong 4 tuần này.
 
@@ -74,19 +76,16 @@ Camera pin cố định:
 
 Ngoại vi:
 
-- LCD1602 SDA = GPIO1.
-- LCD1602 SCL = GPIO21.
+- TFT ILI9341 SCK = GPIO42, MOSI = GPIO41, MISO = GPIO40.
+- TFT CS = GPIO21, DC = GPIO1; RESET và backlight không chiếm GPIO.
+- TFT touch và khe microSD không sử dụng.
 - AS608 ESP_RX = GPIO14.
 - AS608 ESP_TX = GPIO38.
-- RC522 SCK = GPIO42.
-- RC522 MOSI = GPIO41.
-- RC522 MISO = GPIO40.
-- RC522 CS/SDA = GPIO39.
-- RC522 RST kéo lên 3.3V bằng điện trở khoảng 10 kΩ.
-- RC522 dùng software reset.
-- Servo PWM = GPIO47.
-- Active buzzer = GPIO2 qua transistor.
-- RGB WS2812 tích hợp = GPIO48.
+- Nút CANCEL/RESET camera = GPIO2, active-low, nối giữa GPIO2 và GND.
+- LED xanh thường = GPIO47, active-high, nối tiếp điện trở 220–330 Ω xuống GND.
+- LED đỏ thường = GPIO48, active-high, nối tiếp điện trở 220–330 Ω xuống GND.
+- Nút quét mặt = GPIO39, active-low, nối giữa GPIO39 và GND, dùng pull-up nội bộ.
+- Kết quả face giữ trên TFT/LED 5 giây; sau đó hai LED tắt và TFT trở về READY.
 
 Không sử dụng:
 
@@ -98,12 +97,11 @@ Không sử dụng:
 Lưu ý:
 
 - GPIO38, GPIO39 và GPIO40 vốn liên quan microSD, vì vậy không cắm thẻ và không khởi tạo SD.
-- RC522 chỉ dùng nguồn 3.3V.
-- Servo dùng nguồn 5V riêng, tối thiểu khoảng 2A và chung GND với ESP32.
-- Không cấp nguồn servo trực tiếp từ bo ESP32.
-- LCD1602 chạy 5V phải kiểm tra hoặc sử dụng bộ chuyển mức I2C.
+- GPIO47 không dùng; servo đã được loại khỏi phạm vi ngày 2026-11-20.
+- TFT chỉ nhận logic 3.3V từ ESP32; phải xác nhận điện áp VCC/backlight đúng theo
+  module thật trước khi cấp nguồn.
 - Kiểm tra điện áp UART TX của AS608 trước khi nối với ESP32.
-- Buzzer phải điều khiển qua transistor.
+- GPIO2 không còn dùng cho buzzer.
 
 Không tự ý thay đổi GPIO. Nếu phát hiện xung đột, phải đưa bằng chứng và đề xuất phương án trước khi sửa.
 
@@ -137,10 +135,11 @@ Firmware phải sử dụng:
 
 - asyncio hoặc uasyncio để điều phối.
 - machine.UART cho AS608.
-- machine.SPI cho RC522.
-- machine.I2C cho LCD.
-- machine.PWM cho servo.
-- machine.Pin hoặc PWM cho buzzer.
+- machine.SPI cho TFT ILI9341.
+- Native `jpeg` decoder của camera firmware để đưa JPEG QVGA/VGA lên TFT RGB565.
+- machine.Pin cho hai LED thường xanh GPIO47 và đỏ GPIO48.
+- machine.Pin `PULL_UP` cho nút quét mặt GPIO39; debounce 50 ms và chờ thả nút.
+- machine.Pin `PULL_UP` cho nút CANCEL/RESET GPIO2.
 - neopixel cho RGB.
 - network.WLAN cho Wi-Fi.
 - machine.WDT sau khi hệ thống đã ổn định.
@@ -174,7 +173,8 @@ ESP32 Camera
 → matching
 → employee_id
 → AttendanceService
-→ MySQL
+→ Apps Script Web API
+→ Google Sheets
 → trả kết quả cho ESP32.
 
 Khuôn mặt chỉ dùng chấm công, không mở cửa.
@@ -183,43 +183,36 @@ Luồng vân tay:
 
 AS608
 → tìm Finger ID
-→ ESP32 publish MQTT attendance event
-→ FastAPI ánh xạ device_id + finger_id sang employee
-→ AttendanceService
-→ MySQL
+→ ESP32 publish MQTT `ACCESS_REQUEST`
+→ FastAPI chuyển yêu cầu tới Apps Script
+→ Apps Script kiểm tra device + fingerprint credential + employee
+→ ghi `AccessEvents` với `GRANTED` hoặc `DENIED`
 → FastAPI publish response
-→ ESP32 hiển thị LCD/RGB/buzzer.
+→ ESP32 hiển thị tên/kết quả trên TFT và hai LED
+→ chỉ kích relay cục bộ nếu `GRANTED` và relay đã được cấu hình an toàn.
 
-Vân tay chỉ dùng chấm công, không mở cửa.
+Vân tay chỉ dùng kiểm soát cửa, không tạo bản ghi chấm công.
 
-Luồng RFID:
-
-RC522
-→ đọc và chuẩn hóa UID
-→ ESP32 publish MQTT access event
-→ FastAPI kiểm tra RFID và nhân viên
-→ ghi access_event
-→ nếu hợp lệ, FastAPI publish MQTT door command
-→ ESP32 mở servo
-→ tự khóa sau 3–5 giây
-→ ESP32 publish ACCEPTED và COMPLETED.
-
-RFID tuyệt đối không tạo attendance.
+RFID RC522 không nằm trong runtime hiện tại; chỉ xem xét lại sau khi hệ thống lõi
+Face + AS608 + camera/TFT ổn định hoàn toàn.
 
 Node-RED:
 
 - Subscribe MQTT để xem trạng thái realtime.
 - Gọi FastAPI REST để xem lịch sử và CRUD nhân viên.
-- Nút mở cửa phải gọi FastAPI.
-- FastAPI kiểm tra và publish MQTT door command.
-- Node-RED không truy cập MySQL trực tiếp.
+- Dashboard không có nút mở cửa.
+- Node-RED không truy cập Google Sheets hoặc Apps Script trực tiếp.
 - Node-RED không tự quyết định nghiệp vụ.
 
-MySQL:
+Google Sheets và Apps Script:
 
-- Là nguồn dữ liệu chính.
-- Tất cả quyết định nghiệp vụ do FastAPI xử lý.
-- Google Sheets chỉ nhận bản sao báo cáo một chiều.
+- Google Sheets là kho dữ liệu chính của MVP.
+- Apps Script là cổng lưu trữ duy nhất và cung cấp JSON API cho FastAPI.
+- FastAPI xử lý Face AI và nghiệp vụ; Apps Script kiểm tra lại các bất biến dữ
+  liệu trong vùng `LockService` trước khi ghi.
+- ESP32, Dashboard và Node-RED không gọi Apps Script trực tiếp.
+- API dùng token lưu trong `.env` và Script Properties; không commit token.
+- Không công khai ảnh khuôn mặt bằng `ANYONE_WITH_LINK`.
 
 ==================================================
 5. QUY TẮC NGHIỆP VỤ
@@ -227,17 +220,24 @@ MySQL:
 
 Attendance:
 
-- Hỗ trợ source = face hoặc fingerprint.
+- Runtime mới chỉ dùng `source = face`; dữ liệu fingerprint cũ được giữ để đọc lịch sử.
 - Lần đầu trong ngày là CHECK_IN.
 - Lần thứ hai là CHECK_OUT.
 - Không ghi quá hai lượt mỗi ngày.
 - Chống lặp trong 30 giây.
-- Chống lặp áp dụng cho cùng employee, kể cả đổi phương thức.
-- Ví dụ vừa chấm công face rồi quét fingerprint trong 30 giây vẫn bị coi là duplicate.
+- Chống lặp áp dụng cho các lượt chấm công khuôn mặt của cùng employee.
 - event_id phải unique.
 - Gửi lại event_id không tạo bản ghi mới.
 - Dùng thời gian của server.
 - Timezone Asia/Ho_Chi_Minh.
+
+Access:
+
+- Vân tay đã bind với employee active và device active trả `GRANTED`.
+- Device/credential/employee không tồn tại hoặc inactive trả `DENIED`.
+- Mọi quyết định được ghi idempotent vào `AccessEvents`.
+- Mất MQTT/backend, response lỗi hoặc timeout luôn giữ cửa khóa.
+- Relay chỉ kích khi `GRANTED`; cấu hình mặc định không có GPIO relay.
 
 Một ca cố định:
 
@@ -248,19 +248,6 @@ Một ca cố định:
 - Tính early_leave_minutes.
 - Tính working_minutes khi có CHECK_OUT.
 
-Access:
-
-- RFID UID phải được chuẩn hóa thống nhất.
-- Kiểm tra thẻ tồn tại.
-- Kiểm tra thẻ active.
-- Kiểm tra employee active.
-- Invalid RFID vẫn ghi access_event với DENIED.
-- RFID không đọc hoặc ghi attendance.
-- Backend offline thì cửa tiếp tục khóa.
-- Door command phải có expires_at.
-- ESP32 không thực hiện command đã hết hạn.
-- ESP32 luôn khóa cửa khi reboot.
-
 ==================================================
 6. MQTT CONTRACT
 ==================================================
@@ -269,17 +256,11 @@ Sử dụng các topic:
 
 smart-attendance/{device_id}/status
 
-smart-attendance/{device_id}/events/attendance
-
 smart-attendance/{device_id}/events/access
 
 smart-attendance/{device_id}/events/security
 
-smart-attendance/{device_id}/commands/door
-
 smart-attendance/{device_id}/commands/enroll-fingerprint
-
-smart-attendance/{device_id}/commands/enroll-rfid
 
 smart-attendance/{device_id}/commands/capture-face
 
@@ -342,9 +323,6 @@ POST /api/v1/faces/recognize
 DELETE /api/v1/faces/{employee_id}
 
 GET /api/v1/attendance
-GET /api/v1/access-events
-
-POST /api/v1/devices/{device_id}/door
 
 GET /api/v1/devices
 GET /api/v1/devices/{device_id}
@@ -354,44 +332,49 @@ Có thể thêm endpoint cần thiết nhưng không xây dựng API dư thừa.
 Không đặt logic nghiệp vụ trực tiếp trong route. Route phải gọi service.
 
 ==================================================
-8. DATABASE TỐI THIỂU
+8. GOOGLE SHEETS DATA STORE TỐI THIỂU
 ==================================================
 
-Sử dụng MySQL và các bảng:
+Sử dụng một Google Spreadsheet và các worksheet cố định. `employee_id` tiếp tục
+là số nguyên dương để giữ nguyên REST API hiện tại; Apps Script cấp số dưới
+`ScriptLock`. Event, profile, enrollment, command và request ID dùng UUID v4.
+Hàng tiêu đề là contract và không được đổi thủ công.
 
-employees
-- id
+Employees
+- employee_id unique
 - employee_code unique
 - full_name
 - active
+- active_face_enrollment_id nullable
 - created_at
 - updated_at
 
-face_profiles
-- id
+FaceProfiles
+- profile_id unique
+- enrollment_id
 - employee_id
-- embedding
+- profile_index
+- embedding_base64
 - model_name
-- active
 - created_at
+- drive_file_id nullable
 
-fingerprint_credentials
-- id
+FingerprintCredentials
+- credential_id unique
 - employee_id
 - device_id
 - finger_id
 - active
 - unique(device_id, finger_id)
 
-rfid_cards
-- id
+RfidCards (dự phòng, không được runtime hiện tại sử dụng)
+- card_id unique
 - employee_id
 - uid_normalized unique
 - active
 - created_at
 
-attendance_events
-- id
+AttendanceEvents
 - event_id unique
 - employee_id
 - device_id
@@ -403,8 +386,7 @@ attendance_events
 - early_leave_minutes
 - working_minutes nullable
 
-access_events
-- id
+AccessEvents
 - event_id unique
 - employee_id nullable
 - device_id
@@ -412,11 +394,10 @@ access_events
 - result
 - reason
 - event_time
-- command_id nullable
-- execution_status nullable
+- command_id nullable, giữ rỗng vì không dùng remote door command
+- execution_status = AUTHORIZED_PENDING_ACTUATOR hoặc NOT_EXECUTED
 
-devices
-- id
+Devices
 - device_id unique
 - name
 - active
@@ -424,33 +405,33 @@ devices
 - firmware_version
 - status
 
-sync_queue nếu Google Sheets bắt buộc
-- id
-- event_type
-- event_id unique
-- payload_json
-- status
-- attempts
-- next_retry_at
-- last_error
+RequestLog
+- request_id unique
+- action
+- response_json
+- created_at
 
-Sử dụng foreign key, unique constraint và index phù hợp.
+Google Sheets không có foreign key hoặc transaction. Apps Script bắt buộc:
 
-Có schema.sql và seed data cho khoảng 3–5 nhân viên demo.
+- Dùng `LockService.getScriptLock()` cho mọi thao tác read-check-write.
+- Kiểm tra token trước khi đọc hoặc ghi dữ liệu nhạy cảm.
+- Chống trùng `employee_code`, `event_id`, `(device_id, finger_id)` và
+  `uid_normalized` bằng code.
+- Dùng `RequestLog` để trả lại cùng kết quả khi FastAPI retry một action ghi có
+  cùng `request_id`; cùng request ID nhưng khác action phải bị từ chối.
+- Ghi batch bằng `setValues()`, không `appendRow()` lặp trong vòng lặp lớn.
+- Không tự tạo nhân viên khi nhận attendance của ID không tồn tại.
+- Chỉ dùng thời gian server theo `Asia/Ho_Chi_Minh`.
+- Trả JSON theo envelope `success`, `data`, `error` thống nhất với FastAPI.
+
+Migration Apps Script đã vượt toàn bộ kiểm thử. Schema/code MySQL cũ đã được
+loại khỏi working tree; lịch sử Git vẫn giữ bản dự phòng.
 
 ==================================================
 9. CẤU TRÚC THƯ MỤC ĐƠN GIẢN
 ==================================================
 
-Sử dụng cấu trúc:
-
-Bạn đang làm việc trong dự án smart-attendance.
-
-Trước tiên hãy đọc toàn bộ file PROJECT_CONTEXT.md, README.md và kiểm tra cấu trúc thư mục hiện tại.
-
-Nhiệm vụ lần này chỉ là sắp xếp lại cây thư mục của dự án cho đơn giản, rõ ràng theo từng vùng chức năng. Chưa triển khai nhận diện khuôn mặt, MySQL, MQTT, Node-RED hoặc Google Sheets trong bước này.
-
-Cấu trúc mong muốn:
+Target sau migration:
 
 smart-attendance/
 │
@@ -464,9 +445,8 @@ smart-attendance/
 │   ├── config.example.py
 │   ├── camera_smoke_test.py
 │   ├── camera_handler.py
+│   ├── tft_display.py
 │   ├── fingerprint.py
-│   ├── rfid.py
-│   ├── door.py
 │   ├── wifi_manager.py
 │   └── mqtt_client.py
 │
@@ -474,19 +454,16 @@ smart-attendance/
 │   ├── main.py
 │   ├── face_service.py
 │   ├── attendance_service.py
+│   ├── employee_service.py
+│   ├── sheets_repository.py
 │   ├── mqtt_service.py
-│   ├── database.py
 │   ├── mock_camera_receiver.py
 │   └── requirements.txt
 │
-├── database/
-│   └── schema.sql
-│
-├── nodered/
-│   └── flows.json
-│
-├── google_sheets/
-│   └── sync.py
+├── google_apps_script/
+│   ├── Code.gs
+│   ├── Setup.gs
+│   └── appsscript.json
 │
 ├── tests/
 │   └── README.md
@@ -494,53 +471,24 @@ smart-attendance/
 └── docs/
     └── PROJECT_STRUCTURE.md
 
-Yêu cầu thực hiện:
+Quy tắc migration:
 
-1. Không xóa các file hiện có.
-2. Không làm mất code trong camera_smoke_test.py và mock_camera_receiver.py.
-3. Không đổi vị trí firmware.bin và file ZIP firmware nếu việc đó làm sai hướng dẫn hiện tại.
-4. Tạo các thư mục còn thiếu.
-5. Những file chức năng chưa được triển khai chỉ tạo bộ khung tối thiểu:
-   - Có docstring mô tả nhiệm vụ của file.
-   - Không viết code giả phức tạp.
-   - Không cài thêm thư viện.
-6. main.py trong firmware chỉ là điểm khởi động dự kiến, chưa tự động chạy camera.
-7. backend/main.py chỉ tạo FastAPI cơ bản với endpoint GET /health trả về trạng thái hoạt động.
-8. database/schema.sql, nodered/flows.json và google_sheets/sync.py chỉ tạo khung ban đầu, chưa xây dựng chức năng thật.
-9. Xóa toàn bộ thông tin Wi-Fi thật khỏi secrets.example.py hoặc config.example.py và thay bằng:
-   WIFI_SSID = "YOUR_WIFI_SSID"
-   WIFI_PASSWORD = "YOUR_WIFI_PASSWORD"
-   SERVER_URL = "http://YOUR_PC_IP:8000/upload-test"
-10. Cập nhật .gitignore để không commit:
-    - firmware/secrets.py
-    - .env
-    - .venv
-    - __pycache__
-    - firmware.bin
-    - các file ZIP firmware
-11. Tạo docs/PROJECT_STRUCTURE.md để giải thích ngắn gọn chức năng của từng thư mục.
-12. Cập nhật README.md nếu đường dẫn hoặc câu lệnh chạy bị thay đổi.
-13. Trên Windows, ưu tiên sử dụng py -3 và .\.venv\Scripts\python.exe thay cho lệnh python trực tiếp.
-14. Không sử dụng Docker và không yêu cầu WSL trong bước này.
-15. Không chỉnh sửa PROJECT_CONTEXT.md nếu không thật sự cần thiết.
-
-Sau khi thực hiện xong:
-
-- In lại cây thư mục thực tế.
-- Liệt kê file nào đã tạo.
-- Liệt kê file nào đã chỉnh sửa hoặc di chuyển.
-- Xác nhận các file cũ vẫn được giữ nguyên.
-- Chạy kiểm tra cú pháp Python cho các file vừa tạo.
-- Nếu gặp vấn đề, hãy báo rõ và không tự ý xóa file để sửa.
-
-Không tạo thêm nhiều thư mục nếu chưa cần.
-
-Không dùng Docker.
+- Apps Script integration đã đạt; MySQL legacy đã được dọn khỏi working tree.
+- Giữ nguyên REST API công khai để firmware và giao diện không phải đổi theo
+  persistence.
+- `sheets_repository.py` là adapter duy nhất trong FastAPI được biết URL/token
+  Apps Script.
+- Apps Script source phải nằm trong repository; deployment ID, Spreadsheet ID,
+  Drive folder ID và token không được commit.
+- Không sao chép nguyên script nhóm gửi nếu chưa sửa các lỗi contract và bảo
+  mật đã liệt kê ở Mục 10.
+- Không tạo thêm nhiều thư mục hoặc dependency nếu chưa cần.
+- Không dùng Docker hoặc WSL.
 
 Chạy trực tiếp trên Windows:
 
 - FastAPI chạy trong Python virtual environment.
-- MySQL cài trực tiếp.
+- Apps Script và Google Sheets chạy trên Google Workspace.
 - Mosquitto cài trực tiếp.
 - Node-RED cài trực tiếp.
 - MicroPython upload bằng Thonny hoặc mpremote.
@@ -550,32 +498,54 @@ File thật chứa secret:
 - .env
 - firmware/secrets.py
 
-Hai file này phải nằm trong .gitignore.
+Hai file này phải nằm trong `.gitignore`. Apps Script secret nằm trong Script
+Properties, không nằm trong source `.gs`.
 
 ==================================================
 10. GOOGLE SHEETS
 ==================================================
 
-Google Sheets chỉ triển khai nếu bắt buộc.
+Google Sheets + Apps Script là persistence chính của MVP theo quyết định của
+nhóm ngày 2026-11-12.
 
 Luồng:
 
-MySQL
-→ sync_queue
-→ sheets_sync.py
+FastAPI
+→ HTTPS JSON
+→ Apps Script Web App
 → Google Sheets.
+
+Face enrollment:
+
+3–5 JPEG
+→ FastAPI kiểm tra đúng một khuôn mặt mỗi ảnh
+→ SFace tạo embedding
+→ chuẩn hóa float32 và mã hóa Base64
+→ Apps Script ghi `FaceProfiles`
+→ cập nhật `Employees.active_face_enrollment_id`.
 
 Quy tắc:
 
-- Chỉ đồng bộ một chiều.
-- Không đọc thay đổi từ Sheets về MySQL.
-- Attendance ghi vào ChamCong_DD-MM-YYYY.
-- Access ghi vào RaVao_DD-MM-YYYY.
-- event_id chống ghi trùng.
-- Có retry.
-- Lỗi Google Sheets không rollback MySQL.
-- Có biến ENABLE_GOOGLE_SHEETS để bật/tắt.
-- Credential không được commit.
+- Chỉ FastAPI được gọi Apps Script; ESP32 và giao diện gọi FastAPI.
+- Apps Script có `doGet` cho health và `doPost` cho action JSON.
+- API token nằm trong `.env` và Script Properties, không nằm trong URL và
+  không được commit.
+- Dùng `LockService` cho thao tác ghi có kiểm tra uniqueness/idempotency.
+- `event_id` chống ghi trùng và cùng event phải trả lại kết quả đã lưu.
+- Attendance dùng một sheet `AttendanceEvents`, không tạo một sheet mới mỗi
+  ngày; báo cáo ngày/tháng là view hoặc sheet báo cáo riêng.
+- Mặc định không lưu JPEG enrollment sau khi tạo embedding.
+- Nếu bật lưu ảnh, file nằm trong thư mục Drive riêng tư và sheet chỉ giữ
+  `drive_file_id`; không dùng `ANYONE_WITH_LINK` hay URL công khai.
+- FastAPI cache embedding đang active trong RAM và refresh sau enrollment,
+  delete hoặc theo TTL; nhận diện không gọi Sheets cho từng phép so sánh.
+- Apps Script lỗi thì request ghi thất bại rõ ràng; FastAPI không được trả
+  thành công giả.
+- Quota, timeout và lỗi mạng phải có timeout/retry hữu hạn ở FastAPI.
+
+Đoạn Apps Script do thành viên nhóm cung cấp chỉ là bản tham khảo. Không deploy
+nguyên trạng vì chưa có token, `LockService`, embedding SFace, CHECK_OUT,
+duplicate window 30 giây, event idempotency và đang công khai ảnh Drive.
 
 ==================================================
 11. CÁCH LÀM VIỆC
@@ -586,19 +556,39 @@ Không viết toàn bộ dự án trong một lần.
 Thực hiện lần lượt theo giai đoạn:
 
 Giai đoạn 0: MicroPython camera feasibility.
-Giai đoạn 1: Kiến trúc và contract.
-Giai đoạn 2: Tạo repository đơn giản.
+Giai đoạn 1: Cập nhật kiến trúc và contract cho Google Sheets + Apps Script.
+Giai đoạn 2: Điều chỉnh repository và cấu hình migration.
 Giai đoạn 3: Hardware smoke test.
-Giai đoạn 4: MySQL và FastAPI foundation.
-Giai đoạn 5: AttendanceService.
-Giai đoạn 6: Face AI.
+Giai đoạn 4: Google Sheets + Apps Script foundation.
+Giai đoạn 5: EmployeeService và AttendanceService trên Apps Script.
+Giai đoạn 6: Face AI và lưu face embedding trên Google Sheets.
 Giai đoạn 7: Firmware camera và HTTP.
-Giai đoạn 8: AS608 fingerprint attendance.
-Giai đoạn 9: RC522, access control và servo.
+Giai đoạn 8: AS608 driver, enrollment, credential mapping và MQTT foundation.
+Giai đoạn 9: AS608 fingerprint access; tiếp tục tạm hoãn RC522.
 Giai đoạn 10: MQTT heartbeat và command.
 Giai đoạn 11: Node-RED Dashboard.
-Giai đoạn 12: Google Sheets nếu bắt buộc.
+Giai đoạn 12: Báo cáo và định dạng Google Sheets.
 Giai đoạn 13: Tích hợp, test và demo.
+
+Trạng thái ngày 2026-11-22: Giai đoạn 9 đã PASS soak 30 phút với 180/180
+mẫu health, không có lỗi. Giai đoạn 10 đã có heartbeat 15 giây, retained Last
+Will, stale timeout 45 giây và command `capture-face` chạy thật với response
+`ACCEPTED`/`COMPLETED`. Command trùng ID không chạy lại. Đường đi
+`enroll-fingerprint` đã PASS validation; enroll thật cần thao tác hai lần đặt tay.
+Test restart dịch vụ Mosquitto thật còn chờ quyền quản trị Windows.
+
+Giai đoạn 11 đang thực hiện. Source đã có Apps Script action `access.list`,
+repository/service FastAPI và endpoint `GET /api/v1/access-events`. FlowFuse
+Dashboard 2 v1.37.0 đã được cài trong thư mục Node-RED của người dùng; flow dự án
+được giữ riêng ở `nodered/smart-attendance-flow.json` để không ghi đè các flow
+DHT22/Wokwi cũ. Full suite hiện có 116 test PASS, 6 integration test tùy chọn
+skip. Flow đã được hợp nhất vào Node-RED mà không xóa flow cũ; còn phải deploy
+Apps Script version mới và kiểm thử bảng `AccessEvents` thật trước khi đánh dấu
+Giai đoạn 11 hoàn tất.
+
+Địa chỉ giao diện demo duy nhất là
+`http://127.0.0.1:1880/dashboard/smart-attendance`. Form đăng ký khuôn mặt đã
+được tích hợp trực tiếp; `/face-test` chỉ là trang kỹ thuật dự phòng.
 
 Ở mỗi giai đoạn:
 
@@ -631,9 +621,7 @@ Phần cứng:
 - OV5640 chụp được 100/100 ảnh JPEG.
 - Camera và Wi-Fi hoạt động cùng nhau.
 - AS608 đọc đúng Finger ID.
-- RC522 đọc đúng UID.
-- Servo không làm ESP32 reset.
-- Servo khóa khi boot.
+- Hai LED thường báo đúng xanh/đỏ, không cùng sáng và không làm ESP32 reset.
 
 Face attendance:
 
@@ -652,21 +640,15 @@ Fingerprint attendance:
 - Chống trùng 30 giây.
 - Không mở cửa.
 
-RFID access:
-
-- Thẻ hợp lệ mở cửa.
-- Servo tự khóa sau 3–5 giây.
-- Thẻ sai bị từ chối.
-- RFID không tạo attendance.
-- Backend offline thì không mở cửa.
-- Lệnh hết hạn không được thực hiện.
-
-MySQL:
+Google Sheets + Apps Script:
 
 - event_id unique.
 - Gửi lại event không tạo dữ liệu trùng.
-- Transaction hoạt động.
+- `LockService` ngăn hai request cạnh tranh ghi trùng.
 - Tối đa hai attendance mỗi ngày.
+- API token sai bị từ chối.
+- Embedding round-trip Base64 khôi phục đúng 128 float32 hữu hạn.
+- Ảnh Drive không được chia sẻ công khai.
 
 MQTT:
 
@@ -682,7 +664,7 @@ Node-RED:
 - Xem attendance.
 - Xem access events.
 - Xem người vừa chấm công.
-- Có nút mở cửa qua FastAPI.
+- Không có nút mở cửa; chỉ xem lịch sử GRANTED/DENIED.
 
 Hệ thống:
 
@@ -698,22 +680,18 @@ Hệ thống:
 
 Kịch bản demo cuối cùng:
 
-1. Khởi động MySQL.
+1. Kiểm tra Apps Script Web App health và quyền truy cập Spreadsheet.
 2. Khởi động Mosquitto.
 3. Khởi động FastAPI.
 4. Khởi động Node-RED.
-5. Khởi động ESP32, servo ở trạng thái khóa.
+5. Khởi động ESP32, hai LED xanh/đỏ đều tắt ở trạng thái sẵn sàng.
 6. Dashboard hiển thị ESP32 online.
-7. Nhân viên dùng khuôn mặt tạo CHECK_IN.
-8. Thử lại trong 30 giây và bị từ chối duplicate.
-9. Dùng fingerprint tạo CHECK_OUT.
-10. Quét RFID hợp lệ, cửa mở rồi tự khóa.
-11. Kiểm tra RFID không tạo attendance.
-12. Quét RFID sai, LED đỏ và buzzer.
-13. Mở cửa từ Node-RED thông qua FastAPI.
-14. Reboot ESP32 và chứng minh cửa trở về trạng thái khóa.
-15. Xem dữ liệu trong MySQL và Dashboard.
-16. Nếu có Google Sheets, chứng minh dữ liệu được đồng bộ một chiều.
+7. Đăng ký 3–5 ảnh cho một nhân viên và thấy embedding trong `FaceProfiles`.
+8. Nhân viên dùng khuôn mặt tạo CHECK_IN.
+9. Thử lại trong 30 giây và bị từ chối duplicate.
+10. Dùng fingerprint tạo CHECK_OUT.
+11. Reboot ESP32 và xác nhận camera/AS608/TFT/hai LED khởi tạo lại an toàn.
+12. Xem dữ liệu nhất quán trong Google Sheets và Dashboard.
 
 ==================================================
 14. HƯỚNG NÂNG CẤP SAU MVP
@@ -728,31 +706,74 @@ Chỉ ghi vào tài liệu, chưa triển khai:
 - Local face detection bằng ESP-DL.
 - Offline event queue.
 - OTA.
-- Google Sheets hai chiều.
+- Cho phép sửa trực tiếp sheet nghiệp vụ mà không qua Apps Script validation.
 - Mobile app.
 - Nhiều thiết bị.
 - Audit log đầy đủ.
 
 ==================================================
-15. NHIỆM VỤ ĐẦU TIÊN
+15. NHIỆM VỤ HIỆN TẠI
 ==================================================
 
-Bắt đầu ngay với Giai đoạn 0: MicroPython Camera Feasibility.
+Tiếp tục Giai đoạn 11 theo thứ tự: deploy Apps Script có `access.list`, import
+flow Node-RED mà không ghi đè flow cũ, xác nhận FastAPI/Mosquitto/ESP32 đang chạy,
+sau đó kiểm thử status, attendance, access history và giao diện dashboard thật.
+Chỉ khi các mục này ổn định mới chuyển Giai đoạn 12.
 
-Chỉ thực hiện:
+==================================================
+16. TIẾN ĐỘ THỰC TẾ ĐẾN 2026-11-21
+==================================================
 
-1. Kiểm tra firmware MicroPython camera phù hợp.
-2. Xác nhận hỗ trợ ESP32-S3, OV5640 và Octal PSRAM.
-3. Xác nhận pinout camera.
-4. Đề xuất dùng binary có sẵn hay custom build.
-5. Hướng dẫn flash trên Windows.
-6. Viết chương trình nhỏ khởi tạo camera.
-7. Chụp JPEG VGA 100 lần.
-8. In gc.mem_free() định kỳ.
-9. Kết nối Wi-Fi.
-10. Gửi 20 ảnh đến mock HTTP server.
-11. Đưa ra kết luận go/no-go.
-
-Chưa tạo MySQL, MQTT, Node-RED hoặc nghiệp vụ.
-
-Dừng lại sau báo cáo Giai đoạn 0 và chờ tôi xác nhận.
+- Giai đoạn 4–6 đã deploy và PASS integration thật trên Apps Script Version 4.
+- Giai đoạn 7 camera OV5640 đã PASS trên ESP32-S3-CAM thật.
+- Source Stage 8 đã có AS608, MQTT, FastAPI fingerprint adapter và Apps Script
+  `fingerprints.bind`/`fingerprints.resolve`; sau khi thêm Stage 9, full suite mới
+  nhất có 101 test PASS, 6 test opt-in skip.
+- AS608 thật trên COM19 chạy 57.600 baud, capacity 300, security level 3. Năm
+  template test cũ đã xóa theo yêu cầu; slot 1 và 2 được enroll lại.
+- Module thật không hỗ trợ ổn định high-speed search `0x1B` (status `0x17`).
+  Production driver đã chuyển sang search chuẩn `0x04`; `scan_once()` PASS với
+  `finger_id=1`, confidence 122.
+- ESP32 đã kết nối Wi-Fi và Mosquitto LAN cổng 1883; broker event-response test
+  PASS.
+- Apps Script Stage 8 đã deploy thành Version 5 ngày 2026-11-19; health/setup và
+  `fingerprints.resolve` read-only đã PASS trên deployment thật.
+- Stage 8 đã đóng ngày 2026-11-19: slot 1 bind với Employee 9 (NV01, Trí), AS608
+  trả confidence 196, MQTT response `COMPLETED`, event
+  `142b4ff5-7f49-4cd1-83ee-95bfb76804bc` được đọc lại từ Google Sheets với
+  `source=fingerprint`, `CHECK_IN`, confidence rỗng. Replay cùng event ID không
+  tạo row thứ hai; probe slot lạ trả `FINGERPRINT_NOT_REGISTERED`.
+- Source Stage 9 đã đổi AS608 sang access: topic `events/access`, action
+  `ACCESS_REQUEST`, Apps Script `access.process_fingerprint` và `AccessEvents`.
+  Quét vân tay không gọi `AttendanceService`. Relay fail-secure hiện tắt vì
+  `DOOR_RELAY_PIN=None`; GPIO47/48 vẫn dùng cho hai LED xanh/đỏ. Source, mock test
+  và broker integration test đã PASS trước khi triển khai thật.
+- Apps Script Version 6 đã deploy ngày 2026-11-22 và health thật trả
+  `api_version=stage9-fingerprint-access-v1`, `setup_ready=true`. FastAPI đã
+  restart bằng source mới. Firmware mới đã nạp COM19; lượt thật `finger_id=1`,
+  confidence `163`, event `b45fc4e2-453d-49c8-a64c-7208131f3f41` trả
+  `COMPLETED/GRANTED` cho Employee 9. Relay vẫn bị vô hiệu hóa an toàn; còn chờ
+  người dùng xác nhận trực quan TFT/LED và chưa kiểm thử cơ cấu cửa thật.
+- `AUTO_START_FINGERPRINT_ACCESS=True` đã được bật trên COM19 ngày 2026-11-22.
+  Camera server và AS608 dùng chung một `WiFiManager` để tránh lỗi kết nối đồng
+  thời, đồng thời có workflow lock để không ghi đè TFT/LED. Boot thật đã hiện
+  AS608 loop + device HTTP + GPIO39 + GPIO2; đặt ngón tự động trả `GRANTED` và
+  tự dọn TFT/hai LED sau 5 giây, không cần lệnh REPL.
+- Stability gate trước Stage 9 đã PASS ngày 2026-11-19: camera + Wi-Fi + TFT chạy
+  602,4 giây, 112/112 snapshot JPEG hợp lệ, không reset hoặc tự tắt preview. Sau
+  lệnh stop, `camera_active=false` và `preview_active=false`.
+- Nút RESET camera GPIO2 không chỉ gọi native `deinit`: firmware còn giành lại
+  XCLK GPIO15 và ép LOW, đồng thời công bố `camera_clock_stopped` trong device
+  health. Vì phần cứng đang dùng `PWDN=-1`, RESET không cắt nguồn 3,3 V của
+  OV5640; muốn tắt nguồn hoàn toàn cần PWDN thật hoặc mạch công tắc nguồn.
+- LCD1602 đã được thay bằng target TFT SPI 2.8 inch 240x320; controller
+  `ILI9341` được người dùng xác nhận ngày 2026-11-19. TFT thật đã nhận SPI và hiện
+  màu đỏ; layout attendance tổng hợp chạy không exception. Source có driver,
+  JPEG preview, attendance overlay và fail-open; cấu hình thật đã bật TFT.
+  Touch/microSD chưa dùng. Chưa xác nhận trực quan đủ toàn bộ màu, JPEG và overlay
+  nên HW-13 chỉ được ghi kiểm tra một phần, dù cổng ổn định 10 phút đã PASS.
+- Ngày 2026-11-21, luồng quét mặt đã thêm preview cục bộ: ba frame QVGA liên
+  tiếp được scale phủ TFT landscape 320×240 trước ảnh VGA nhận diện. Driver hỗ
+  trợ cả `decode_into()` mới và `decode()` của firmware camera v0.5.0 đang nạp.
+  Test an toàn không gửi attendance trên COM19 PASS với ba JPEG 9.744/11.037/
+  7.103 byte; heap sau frame cuối còn 8.047.424 byte, camera deinit và XCLK LOW.

@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import time
 from functools import lru_cache
 import os
 from pathlib import Path
+from urllib.parse import urlparse
 
 from dotenv import load_dotenv
 
@@ -57,6 +58,23 @@ def _read_path(name: str, default: str) -> Path:
     return path if path.is_absolute() else PROJECT_ROOT / path
 
 
+def _read_bool(name: str, default: bool) -> bool:
+    raw_value = os.getenv(name, str(default)).strip().lower()
+    if raw_value in {"1", "true", "yes", "on"}:
+        return True
+    if raw_value in {"0", "false", "no", "off"}:
+        return False
+    raise ValueError(f"{name} must be true or false")
+
+
+def _read_choice(name: str, default: str, choices: set[str]) -> str:
+    value = os.getenv(name, default).strip().lower() or default
+    if value not in choices:
+        allowed = ", ".join(sorted(choices))
+        raise ValueError(f"{name} must be one of: {allowed}")
+    return value
+
+
 @dataclass(frozen=True, slots=True)
 class Settings:
     """Validated runtime configuration used by the backend."""
@@ -65,24 +83,32 @@ class Settings:
     app_host: str
     app_port: int
     app_timezone: str
-    mysql_host: str
-    mysql_port: int
-    mysql_database: str
-    mysql_user: str
-    mysql_password: str
-    mysql_pool_size: int
-    mysql_connect_timeout_seconds: int
-    mysql_session_time_zone: str
+    storage_backend: str
+    apps_script_url: str
+    apps_script_token: str = field(repr=False)
+    apps_script_timeout_seconds: int
+    store_face_images: bool
     shift_start: time
     shift_end: time
     duplicate_window_seconds: int
+    mqtt_enabled: bool
+    mqtt_host: str
+    mqtt_port: int
+    mqtt_username: str
+    mqtt_password: str = field(repr=False)
+    mqtt_keepalive_seconds: int
+    mqtt_worker_count: int
     face_detector_model: Path
     face_recognizer_model: Path
     face_model_name: str
     face_detection_threshold: float
     face_recognition_threshold: float
+    face_cache_ttl_seconds: int
     face_max_upload_bytes: int
     face_max_image_pixels: int
+    device_http_port: int
+    device_http_timeout_seconds: int
+    device_recognize_timeout_seconds: int
 
     @classmethod
     def from_environment(cls) -> "Settings":
@@ -95,27 +121,35 @@ class Settings:
                 os.getenv("APP_TIMEZONE", "Asia/Ho_Chi_Minh").strip()
                 or "Asia/Ho_Chi_Minh"
             ),
-            mysql_host=os.getenv("MYSQL_HOST", "127.0.0.1").strip() or "127.0.0.1",
-            mysql_port=_read_int("MYSQL_PORT", 3306, minimum=1, maximum=65535),
-            mysql_database=(
-                os.getenv("MYSQL_DATABASE", "smart_attendance").strip()
-                or "smart_attendance"
+            storage_backend=_read_choice(
+                "STORAGE_BACKEND",
+                "google_sheets",
+                {"google_sheets"},
             ),
-            mysql_user=os.getenv("MYSQL_USER", "YOUR_MYSQL_USER").strip(),
-            mysql_password=os.getenv("MYSQL_PASSWORD", "YOUR_MYSQL_PASSWORD"),
-            mysql_pool_size=_read_int(
-                "MYSQL_POOL_SIZE", 5, minimum=1, maximum=32
+            apps_script_url=os.getenv("APPS_SCRIPT_URL", "").strip(),
+            apps_script_token=os.getenv("APPS_SCRIPT_TOKEN", ""),
+            apps_script_timeout_seconds=_read_int(
+                "APPS_SCRIPT_TIMEOUT_SECONDS",
+                10,
+                minimum=1,
+                maximum=60,
             ),
-            mysql_connect_timeout_seconds=_read_int(
-                "MYSQL_CONNECT_TIMEOUT_SECONDS", 5, minimum=1, maximum=60
-            ),
-            mysql_session_time_zone=(
-                os.getenv("MYSQL_SESSION_TIME_ZONE", "+07:00").strip() or "+07:00"
-            ),
+            store_face_images=_read_bool("STORE_FACE_IMAGES", False),
             shift_start=_read_time("SHIFT_START", "08:00"),
             shift_end=_read_time("SHIFT_END", "17:00"),
             duplicate_window_seconds=_read_int(
                 "DUPLICATE_WINDOW_SECONDS", 30, minimum=1, maximum=3600
+            ),
+            mqtt_enabled=_read_bool("MQTT_ENABLED", False),
+            mqtt_host=os.getenv("MQTT_HOST", "127.0.0.1").strip() or "127.0.0.1",
+            mqtt_port=_read_int("MQTT_PORT", 1883, minimum=1, maximum=65535),
+            mqtt_username=os.getenv("MQTT_USERNAME", "").strip(),
+            mqtt_password=os.getenv("MQTT_PASSWORD", ""),
+            mqtt_keepalive_seconds=_read_int(
+                "MQTT_KEEPALIVE_SECONDS", 30, minimum=10, maximum=300
+            ),
+            mqtt_worker_count=_read_int(
+                "MQTT_WORKER_COUNT", 2, minimum=1, maximum=8
             ),
             face_detector_model=_read_path(
                 "FACE_DETECTOR_MODEL",
@@ -131,7 +165,7 @@ class Settings:
             ),
             face_detection_threshold=_read_float(
                 "FACE_DETECTION_THRESHOLD",
-                0.90,
+                0.70,
                 minimum=0.0,
                 maximum=1.0,
             ),
@@ -140,6 +174,12 @@ class Settings:
                 0.363,
                 minimum=0.0,
                 maximum=1.0,
+            ),
+            face_cache_ttl_seconds=_read_int(
+                "FACE_CACHE_TTL_SECONDS",
+                300,
+                minimum=1,
+                maximum=3600,
             ),
             face_max_upload_bytes=_read_int(
                 "FACE_MAX_UPLOAD_BYTES",
@@ -153,14 +193,48 @@ class Settings:
                 minimum=320 * 240,
                 maximum=100_000_000,
             ),
+            device_http_port=_read_int(
+                "DEVICE_HTTP_PORT",
+                8080,
+                minimum=1,
+                maximum=65535,
+            ),
+            device_http_timeout_seconds=_read_int(
+                "DEVICE_HTTP_TIMEOUT_SECONDS",
+                8,
+                minimum=1,
+                maximum=60,
+            ),
+            device_recognize_timeout_seconds=_read_int(
+                "DEVICE_RECOGNIZE_TIMEOUT_SECONDS",
+                45,
+                minimum=10,
+                maximum=120,
+            ),
         )
 
-    def validate_database_credentials(self) -> None:
-        """Reject untouched example credentials before opening a connection."""
-        if not self.mysql_user or self.mysql_user == "YOUR_MYSQL_USER":
-            raise ValueError("MYSQL_USER is not configured in .env")
-        if self.mysql_password == "YOUR_MYSQL_PASSWORD":
-            raise ValueError("MYSQL_PASSWORD is not configured in .env")
+    def validate_apps_script_credentials(self) -> None:
+        """Reject placeholders or an invalid Apps Script deployment URL."""
+        parsed = urlparse(self.apps_script_url)
+        if (
+            parsed.scheme != "https"
+            or parsed.hostname != "script.google.com"
+            or not parsed.path.startswith("/macros/s/")
+            or not parsed.path.endswith("/exec")
+            or "YOUR_DEPLOYMENT_ID" in parsed.path
+        ):
+            raise ValueError(
+                "APPS_SCRIPT_URL must be an HTTPS Apps Script /macros/s/.../exec URL"
+            )
+        token = self.apps_script_token.strip()
+        if not token or token == "YOUR_RANDOM_SECRET_TOKEN" or len(token) < 24:
+            raise ValueError(
+                "APPS_SCRIPT_TOKEN must be a non-placeholder secret of at least 24 characters"
+            )
+
+    def validate_selected_storage(self) -> None:
+        """Validate the only supported persistence backend."""
+        self.validate_apps_script_credentials()
 
 
 @lru_cache(maxsize=1)

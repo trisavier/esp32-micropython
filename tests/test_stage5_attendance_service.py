@@ -1,34 +1,52 @@
-"""Stage 5 schema and real-MySQL attendance transaction tests."""
+"""Stage 5 schemas and Apps Script-backed service tests."""
 
-from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
-import os
-from threading import Barrier
 import unittest
+from unittest.mock import Mock, patch
 from uuid import UUID, uuid4
 
 from pydantic import ValidationError
 
+from backend import attendance_service, employee_service
 from backend.attendance_service import (
-    AttendanceAlreadyCompletedError,
-    AttendanceDeviceInactiveError,
-    AttendanceEmployeeInactiveError,
-    AttendanceEmployeeNotFoundError,
+    AttendanceValidationError,
     DuplicateAttendanceError,
     VIETNAM_TIMEZONE,
-    list_attendance,
-    process_attendance,
 )
-from backend.database import database_cursor
 from backend.main import app
-from backend.schemas import AttendanceEventInput, AttendanceHistoryFilters
+from backend.schemas import (
+    AttendanceEventInput,
+    AttendanceHistoryFilters,
+    EmployeeCreate,
+    EmployeeUpdate,
+)
+from backend.sheets_repository import SheetsRepositoryResponseError
 
 
-MYSQL_TESTS_ENABLED = os.getenv("RUN_MYSQL_INTEGRATION_TESTS") == "1"
+EVENT_TIME = "2026-11-13T08:05:00.000+07:00"
+
+
+def attendance_result(event_id: str) -> dict:
+    return {
+        "event_id": event_id,
+        "employee": {
+            "id": 12,
+            "employee_code": "NV012",
+            "full_name": "Stage 5 User",
+        },
+        "device_id": "esp32-s3-cam-01",
+        "source": "face",
+        "attendance_action": "CHECK_IN",
+        "confidence": 0.91,
+        "event_time": EVENT_TIME,
+        "late_minutes": 5,
+        "early_leave_minutes": 0,
+        "working_minutes": None,
+    }
 
 
 class Stage5AttendanceContractTests(unittest.TestCase):
-    """Validate Stage 5 input rules without requiring MySQL."""
+    """Validate request contracts without network access."""
 
     def test_attendance_route_is_registered(self) -> None:
         routes = {
@@ -46,7 +64,6 @@ class Stage5AttendanceContractTests(unittest.TestCase):
                 device_id="device-01",
                 source="face",
             )
-
         with self.assertRaises(ValidationError):
             AttendanceEventInput(
                 event_id=UUID("00000000-0000-1000-8000-000000000000"),
@@ -74,224 +91,139 @@ class Stage5AttendanceContractTests(unittest.TestCase):
             )
 
 
-@unittest.skipUnless(MYSQL_TESTS_ENABLED, "MySQL integration tests are opt-in")
-class Stage5AttendanceMySQLTests(unittest.TestCase):
-    """Exercise attendance rules against the configured local MySQL database."""
+class Stage5AppsScriptServiceTests(unittest.TestCase):
+    """Verify the Python service boundary without contacting Google."""
 
-    def setUp(self) -> None:
-        suffix = uuid4().hex[:12].upper()
-        self.employee_code = f"S5E{suffix}"
-        self.device_id = f"stage5-device-{suffix.lower()}"
-        with database_cursor(commit=True) as cursor:
-            cursor.execute(
-                "INSERT INTO employees (employee_code, full_name, active) "
-                "VALUES (%s, %s, TRUE)",
-                (self.employee_code, "Stage 5 Attendance Test"),
-            )
-            self.employee_id = int(cursor.lastrowid)
-            cursor.execute(
-                "INSERT INTO devices (device_id, name, active, status) "
-                "VALUES (%s, %s, TRUE, 'UNKNOWN')",
-                (self.device_id, "Stage 5 Test Device"),
-            )
-
-    def tearDown(self) -> None:
-        with database_cursor(commit=True) as cursor:
-            cursor.execute(
-                "DELETE FROM attendance_events WHERE employee_id = %s",
-                (self.employee_id,),
-            )
-            cursor.execute(
-                "DELETE FROM devices WHERE device_id = %s",
-                (self.device_id,),
-            )
-            cursor.execute(
-                "DELETE FROM employees WHERE id = %s",
-                (self.employee_id,),
-            )
-
-    def payload(
-        self,
-        source: str,
-        *,
-        event_id=None,
-        device_id: str | None = None,
-    ) -> AttendanceEventInput:
-        return AttendanceEventInput(
-            event_id=event_id or uuid4(),
-            employee_id=self.employee_id,
-            device_id=device_id or self.device_id,
-            source=source,
-            confidence=0.91 if source == "face" else None,
-        )
-
-    def test_check_in_check_out_calculations_and_history(self) -> None:
-        check_in_time = datetime(2098, 1, 15, 8, 5, tzinfo=VIETNAM_TIMEZONE)
-        check_out_time = datetime(2098, 1, 15, 16, 45, tzinfo=VIETNAM_TIMEZONE)
-
-        check_in = process_attendance(self.payload("face"), now=check_in_time)
-        check_out = process_attendance(
-            self.payload("fingerprint"),
-            now=check_out_time,
-        )
-
-        self.assertEqual("CHECK_IN", check_in["attendance_action"])
-        self.assertEqual(5, check_in["late_minutes"])
-        self.assertEqual(0, check_in["early_leave_minutes"])
-        self.assertIsNone(check_in["working_minutes"])
-        self.assertEqual("CHECK_OUT", check_out["attendance_action"])
-        self.assertEqual(0, check_out["late_minutes"])
-        self.assertEqual(15, check_out["early_leave_minutes"])
-        self.assertEqual(520, check_out["working_minutes"])
-        self.assertEqual(timedelta(hours=7), check_out["event_time"].utcoffset())
-
-        history = list_attendance(
-            AttendanceHistoryFilters(
-                date_from="2098-01-15",
-                date_to="2098-01-15",
-                employee_id=self.employee_id,
-                device_id=self.device_id,
-                page=1,
-                page_size=1,
-            )
-        )
-        self.assertEqual(2, history["total"])
-        self.assertEqual(1, len(history["items"]))
-        self.assertEqual("CHECK_OUT", history["items"][0]["attendance_action"])
-
-        face_only = list_attendance(
-            AttendanceHistoryFilters(
-                employee_id=self.employee_id,
-                source="face",
-            )
-        )
-        self.assertEqual(1, face_only["total"])
-        self.assertEqual("face", face_only["items"][0]["source"])
-
-    def test_event_id_replay_is_idempotent(self) -> None:
+    def test_process_attendance_delegates_and_normalizes_timestamp(self) -> None:
         event_id = uuid4()
-        first_time = datetime(2098, 2, 1, 8, 0, tzinfo=VIETNAM_TIMEZONE)
-        payload = self.payload("face", event_id=event_id)
-
-        first = process_attendance(payload, now=first_time)
-        replay = process_attendance(payload, now=first_time + timedelta(hours=1))
-
-        self.assertEqual(first, replay)
-        with database_cursor() as cursor:
-            cursor.execute(
-                "SELECT COUNT(*) AS total FROM attendance_events "
-                "WHERE event_id = %s",
-                (str(event_id),),
-            )
-            self.assertEqual(1, int(cursor.fetchone()["total"]))
-
-    def test_concurrent_same_event_id_is_idempotent(self) -> None:
-        event_id = uuid4()
-        event_time = datetime(2098, 2, 2, 8, 0, tzinfo=VIETNAM_TIMEZONE)
-        payload = self.payload("face", event_id=event_id)
-        barrier = Barrier(2)
-
-        def submit_retry() -> dict:
-            barrier.wait(timeout=5)
-            return process_attendance(payload, now=event_time)
-
-        with ThreadPoolExecutor(max_workers=2) as executor:
-            results = list(executor.map(lambda _index: submit_retry(), range(2)))
-
-        self.assertEqual(results[0], results[1])
-        with database_cursor() as cursor:
-            cursor.execute(
-                "SELECT COUNT(*) AS total FROM attendance_events "
-                "WHERE event_id = %s",
-                (str(event_id),),
-            )
-            self.assertEqual(1, int(cursor.fetchone()["total"]))
-
-    def test_concurrent_distinct_events_respect_duplicate_window(self) -> None:
-        event_time = datetime(2098, 2, 3, 8, 0, tzinfo=VIETNAM_TIMEZONE)
-        payloads = (self.payload("face"), self.payload("fingerprint"))
-        barrier = Barrier(2)
-
-        def submit_event(payload: AttendanceEventInput):
-            barrier.wait(timeout=5)
-            try:
-                return process_attendance(payload, now=event_time)
-            except DuplicateAttendanceError as error:
-                return error
-
-        with ThreadPoolExecutor(max_workers=2) as executor:
-            results = list(executor.map(submit_event, payloads))
-
-        successful = [result for result in results if isinstance(result, dict)]
-        duplicates = [
-            result for result in results if isinstance(result, DuplicateAttendanceError)
-        ]
-        self.assertEqual(1, len(successful))
-        self.assertEqual(1, len(duplicates))
-        with database_cursor() as cursor:
-            cursor.execute(
-                "SELECT COUNT(*) AS total FROM attendance_events "
-                "WHERE employee_id = %s AND attendance_date = '2098-02-03'",
-                (self.employee_id,),
-            )
-            self.assertEqual(1, int(cursor.fetchone()["total"]))
-
-    def test_duplicate_window_is_cross_source_and_exact_boundary_is_allowed(self) -> None:
-        check_in_time = datetime(2098, 3, 1, 8, 0, tzinfo=VIETNAM_TIMEZONE)
-        process_attendance(self.payload("face"), now=check_in_time)
-
-        with self.assertRaises(DuplicateAttendanceError):
-            process_attendance(
-                self.payload("fingerprint"),
-                now=check_in_time + timedelta(seconds=29),
-            )
-
-        check_out = process_attendance(
-            self.payload("fingerprint"),
-            now=check_in_time + timedelta(seconds=30),
+        repository = Mock()
+        repository.process_attendance.return_value = attendance_result(str(event_id))
+        payload = AttendanceEventInput(
+            event_id=event_id,
+            employee_id=12,
+            device_id="esp32-s3-cam-01",
+            source="face",
+            confidence=0.91,
         )
-        self.assertEqual("CHECK_OUT", check_out["attendance_action"])
-        self.assertEqual(0, check_out["working_minutes"])
+        with patch("backend.attendance_service._repository", return_value=repository):
+            result = attendance_service.process_attendance(payload)
 
-    def test_third_daily_event_is_rejected(self) -> None:
-        start = datetime(2098, 4, 1, 8, 0, tzinfo=VIETNAM_TIMEZONE)
-        process_attendance(self.payload("face"), now=start)
-        process_attendance(
-            self.payload("fingerprint"),
-            now=start + timedelta(hours=8),
+        self.assertEqual("CHECK_IN", result["attendance_action"])
+        self.assertEqual(timedelta(hours=7), result["event_time"].utcoffset())
+        repository.process_attendance.assert_called_once_with(
+            event_id=str(event_id),
+            employee_id=12,
+            device_id="esp32-s3-cam-01",
+            source="face",
+            confidence=0.91,
         )
 
-        with self.assertRaises(AttendanceAlreadyCompletedError):
-            process_attendance(
-                self.payload("face"),
-                now=start + timedelta(hours=9),
+    def test_duplicate_error_is_mapped_to_service_contract(self) -> None:
+        repository = Mock()
+        repository.process_attendance.side_effect = SheetsRepositoryResponseError(
+            "DUPLICATE_ATTENDANCE",
+            "Attendance already recorded within the duplicate window",
+        )
+        payload = AttendanceEventInput(
+            event_id=uuid4(),
+            employee_id=12,
+            device_id="esp32-s3-cam-01",
+            source="fingerprint",
+        )
+        with patch("backend.attendance_service._repository", return_value=repository):
+            with self.assertRaises(DuplicateAttendanceError):
+                attendance_service.process_attendance(payload)
+
+    def test_client_cannot_override_server_attendance_time(self) -> None:
+        payload = AttendanceEventInput(
+            event_id=uuid4(),
+            employee_id=12,
+            device_id="esp32-s3-cam-01",
+            source="fingerprint",
+        )
+        with self.assertRaisesRegex(AttendanceValidationError, "server time"):
+            attendance_service.process_attendance(
+                payload,
+                now=datetime(2026, 11, 13, tzinfo=VIETNAM_TIMEZONE),
             )
 
-    def test_inactive_employee_and_device_are_rejected(self) -> None:
-        event_time = datetime(2098, 5, 1, 8, 0, tzinfo=VIETNAM_TIMEZONE)
-        with database_cursor(commit=True) as cursor:
-            cursor.execute(
-                "UPDATE employees SET active = FALSE WHERE id = %s",
-                (self.employee_id,),
-            )
-        with self.assertRaises(AttendanceEmployeeInactiveError):
-            process_attendance(self.payload("face"), now=event_time)
+    def test_attendance_history_filters_are_forwarded(self) -> None:
+        event_id = str(uuid4())
+        repository = Mock()
+        item = attendance_result(event_id)
+        item["employee_id"] = item.pop("employee")["id"]
+        repository.list_attendance.return_value = {
+            "items": [item],
+            "page": 2,
+            "page_size": 5,
+            "total": 6,
+        }
+        filters = AttendanceHistoryFilters(
+            date_from="2026-11-01",
+            date_to="2026-11-30",
+            employee_id=12,
+            device_id="esp32-s3-cam-01",
+            source="face",
+            page=2,
+            page_size=5,
+        )
+        with patch("backend.attendance_service._repository", return_value=repository):
+            result = attendance_service.list_attendance(filters)
 
-        with database_cursor(commit=True) as cursor:
-            cursor.execute(
-                "UPDATE employees SET active = TRUE WHERE id = %s",
-                (self.employee_id,),
-            )
-            cursor.execute(
-                "UPDATE devices SET active = FALSE WHERE device_id = %s",
-                (self.device_id,),
-            )
-        with self.assertRaises(AttendanceDeviceInactiveError):
-            process_attendance(self.payload("face"), now=event_time)
+        self.assertEqual(6, result["total"])
+        self.assertIsInstance(result["items"][0]["event_time"], datetime)
+        repository.list_attendance.assert_called_once_with(
+            page=2,
+            page_size=5,
+            date_from="2026-11-01",
+            date_to="2026-11-30",
+            employee_id=12,
+            device_id="esp32-s3-cam-01",
+            source="face",
+        )
 
-    def test_history_rejects_unknown_employee(self) -> None:
-        with self.assertRaises(AttendanceEmployeeNotFoundError):
-            list_attendance(AttendanceHistoryFilters(employee_id=9_223_372_036_854_775_000))
+    def test_employee_service_uses_apps_script_repository(self) -> None:
+        repository = Mock()
+        repository.create_employee.return_value = {
+            "id": 12,
+            "employee_code": "NV012",
+            "full_name": "Stage 5 User",
+            "active": True,
+            "created_at": EVENT_TIME,
+            "updated_at": EVENT_TIME,
+        }
+        with patch("backend.employee_service._repository", return_value=repository):
+            created = employee_service.create_employee(
+                EmployeeCreate(employee_code="NV012", full_name="Stage 5 User")
+            )
+
+        self.assertEqual(12, created["id"])
+        self.assertIsInstance(created["created_at"], datetime)
+        repository.create_employee.assert_called_once_with(
+            employee_code="NV012",
+            full_name="Stage 5 User",
+            active=True,
+        )
+
+    def test_employee_update_forwards_only_set_fields(self) -> None:
+        repository = Mock()
+        repository.update_employee.return_value = {
+            "id": 12,
+            "employee_code": "NV012",
+            "full_name": "Updated Name",
+            "active": True,
+            "created_at": EVENT_TIME,
+            "updated_at": EVENT_TIME,
+        }
+        with patch("backend.employee_service._repository", return_value=repository):
+            employee_service.update_employee(
+                12,
+                EmployeeUpdate(full_name="Updated Name"),
+            )
+        repository.update_employee.assert_called_once_with(
+            12,
+            {"full_name": "Updated Name"},
+        )
 
 
 if __name__ == "__main__":

@@ -5,8 +5,8 @@ STAGE_0_STATUS = HARDWARE_VALIDATED
 ```
 
 Tài liệu ban đầu được lập khi chưa có bo. Các trạng thái dưới đây đã được cập
-nhật từ log ESP32-S3-CAM thật chạy firmware camera v0.5.0. HW-11 được người dùng
-chấp nhận với thời gian soak ngắn hơn tiêu chí; không được ghi sai thành PASS.
+nhật từ log ESP32-S3-CAM thật chạy firmware camera v0.5.0. Lần soak đầu dừng ở
+6 phút 13 giây; lần xác nhận lại ngày 2026-11-19 đã chạy đủ hơn 10 phút.
 
 ## HW-01 — Flash camera firmware
 
@@ -15,7 +15,8 @@ chấp nhận với thời gian soak ngắn hơn tiêu chí; không được ghi
   chạy lệnh `esptool` trong README với `firmware/firmware.bin`.
 - **PASS:** erase/write/verify hoàn tất không lỗi và bo boot được sau reset.
 - **Trạng thái:** `PASS`.
-- **Bằng chứng:** erase/write/verify thành công trong `stage3_flash_v050.log`.
+- **Bằng chứng:** erase/write/verify thành công trong
+  `docs/hardware_logs/stage3_flash_v050.log`.
 
 ## HW-02 — MicroPython REPL
 
@@ -25,7 +26,8 @@ chấp nhận với thời gian soak ngắn hơn tiêu chí; không được ghi
 - **PASS:** xuất hiện prompt `>>>`, lệnh trả đúng và REPL hoạt động lại sau
   soft-reset.
 - **Trạng thái:** `PASS`.
-- **Bằng chứng:** REPL MicroPython 1.26.1 hoạt động trong `stage3_repl_v050.log`.
+- **Bằng chứng:** REPL MicroPython 1.26.1 hoạt động trong
+  `docs/hardware_logs/stage3_repl_v050.log`.
 
 ## HW-03 — 16 MB Flash
 
@@ -34,7 +36,8 @@ chấp nhận với thời gian soak ngắn hơn tiêu chí; không được ghi
   `flash_bytes` trong log.
 - **PASS:** `flash_bytes=16777216`.
 - **Trạng thái:** `PASS`.
-- **Bằng chứng:** `flash_bytes=16777216` trong `stage3_full_pass_v050.log`.
+- **Bằng chứng:** `flash_bytes=16777216` trong
+  `docs/hardware_logs/stage3_full_pass_v050.log`.
 
 ## HW-04 — 8 MB Octal PSRAM
 
@@ -64,7 +67,8 @@ chấp nhận với thời gian soak ngắn hơn tiêu chí; không được ghi
 - **PASS:** đủ 100 frame không rỗng, mọi frame có `FF D8 ... FF D9`, log có
   `[RESULT] CAPTURE=100/100`, không traceback.
 - **Trạng thái:** `PASS`.
-- **Bằng chứng:** `[RESULT] CAPTURE=100/100` trong `stage3_full_pass_v050.log`.
+- **Bằng chứng:** `[RESULT] CAPTURE=100/100` trong
+  `docs/hardware_logs/stage3_full_pass_v050.log`.
 
 ## HW-07 — Memory samples
 
@@ -114,13 +118,70 @@ chấp nhận với thời gian soak ngắn hơn tiêu chí; không được ghi
   phút với server hoạt động.
 - **PASS:** capture/upload tiếp tục thành công, không reset, camera init lỗi hoặc
   suy giảm memory liên tục.
-- **Trạng thái:** `ACCEPTED_WITH_PARTIAL_SOAK`.
-- **Quan sát thật:** ổn định 6 phút 13 giây; mọi chu kỳ quan sát được đều JPEG
-  hợp lệ, HTTP 200, Wi-Fi connected và heap chỉ dao động rất nhỏ.
-- **Lý do không PASS:** người dùng dừng thủ công trước mốc 10 phút và chấp nhận
-  kết quả này để chuyển sang Giai đoạn 4.
+- **Trạng thái:** `PASS`.
+- **Quan sát thật:** lần đầu ổn định 6 phút 13 giây rồi được dừng thủ công. Lần
+  xác nhận lại ngày 2026-11-19 chạy camera + Wi-Fi + TFT đủ 602,4 giây; 112/112
+  snapshot có HTTP 200, `image/jpeg`, marker SOI/EOI hợp lệ. Không reset, JPEG
+  hỏng hoặc preview tự tắt. Sau lệnh stop, cả camera và preview đều về `false`.
 
 ## Điều kiện đóng Giai đoạn 0
 
-Chuỗi camera feasibility bắt buộc đã có log thật. HW-11 vẫn giữ nhãn partial để
-báo cáo trung thực; có thể chạy lại đủ 10 phút sau nếu cần nghiệm thu nghiêm ngặt.
+Chuỗi camera feasibility bắt buộc đã có log thật và HW-11 đã vượt lần chạy xác
+nhận đủ 10 phút. Cổng ổn định camera + Wi-Fi + TFT trước Giai đoạn 9 đã đóng.
+
+## HW-12 — AS608 fingerprint và MQTT Stage 8
+
+- **Mục tiêu:** xác nhận UART AS608, enrollment/search thật và kết nối MQTT LAN từ
+  ESP32-S3-CAM.
+- **Trạng thái:** `PASS` — phần cứng cục bộ, MQTT, FastAPI, Apps Script Version 5
+  và Google Sheets đã PASS end-to-end ngày 2026-11-19.
+- **Bằng chứng ngày 2026-11-15:** AS608 ở 57.600 baud báo capacity `300`, security
+  level `3`; `scan_once()` trả `finger_id=1`, confidence `122`. Search chuẩn
+  `0x04` trả slot `1`, confidence `193`; compare 1:1 đạt `346`. ESP32 kết nối
+  Wi-Fi và Mosquitto LAN cổng `1883` thành công.
+- **Lưu ý tương thích:** module thật trả status `0x17` cho high-speed search
+  `0x1B`, nên production driver dùng search chuẩn `0x04`.
+- **Bằng chứng đóng Stage 8:** slot 1 bind Employee 9; scan thật confidence `196`;
+  MQTT event `142b4ff5-7f49-4cd1-83ee-95bfb76804bc` trả `COMPLETED`; Google
+  Sheets chứa đúng một row `source=fingerprint`, action `CHECK_IN`, confidence
+  rỗng. Replay cùng event ID vẫn giữ tổng row bằng một. Probe slot lạ bị từ chối.
+  Firmware/backend fingerprint không publish door hoặc tạo access event.
+
+## HW-13 — TFT ILI9341 thay LCD1602
+
+- **Mục tiêu:** xác nhận TFT SPI hiển thị đúng màu/chữ, JPEG camera, tên và kết
+  quả attendance mà không làm mất ổn định camera, Wi-Fi, MQTT hoặc AS608.
+- **Trạng thái:** `PARTIALLY_VALIDATED` — module thật nhận SPI và hiện màu đỏ;
+  layout attendance tổng hợp chạy không exception. Camera + Wi-Fi + TFT đã chạy
+  ổn định 602,4 giây với 112/112 JPEG hợp lệ. Chưa xác nhận trực quan đủ chuỗi
+  màu, ảnh JPEG và face/fingerprint overlay nên chưa ghi PASS toàn bộ HW-13.
+- **GPIO target:** SCK42, MOSI41, MISO40, CS21, DC1; touch/microSD không dùng.
+- **Điều kiện PASS:** color/text smoke test; QVGA/VGA đúng chiều và màu; face và
+  fingerprint overlay khớp backend; không brownout/watchdog/`MemoryError`; soak
+  camera + Wi-Fi + TFT đủ ít nhất 10 phút.
+- **Fail-safe:** lỗi TFT không được ngăn attendance và không tạo access giả.
+- **Bổ sung ngày 2026-11-21:** sửa tương thích decoder v0.5.0 từ
+  `decode_into()` sang fallback `decode()`. Test riêng không gửi attendance đã
+  hiển thị thành công ba frame QVGA thật 9.744/11.037/7.103 byte, trả
+  `TFT_LIVE_PREVIEW=PASS`; heap cuối 8.047.424 byte và XCLK về LOW. Còn chờ người
+  dùng xác nhận trực quan chiều/màu của khuôn mặt trong luồng bấm GPIO39.
+
+## HW-14 — RC522/RFID Stage 9
+
+- **Trạng thái:** `DEFERRED_BY_USER` từ ngày 2026-11-21.
+- Driver, runtime, MQTT access flow và Apps Script action RFID đã được gỡ khỏi
+  phạm vi hiện tại; không cần kiểm thử RC522 để đóng các bước lõi.
+- Chỉ thiết kế và kiểm thử lại hạng mục này sau khi Face + AS608 + camera/TFT đã
+  ổn định hoàn toàn. GPIO47/48 hiện dùng cho hai LED thường xanh/đỏ độc lập.
+
+## HW-15 — RESET camera và XCLK khi nghỉ
+
+- **Trạng thái:** `CLOCK_CONTROL_PASS`, còn chờ người dùng quan sát nhiệt độ thực
+  tế sau vài phút nghỉ.
+- **Bằng chứng ngày 2026-11-21 trên COM19:** preview start trả
+  `camera_active=true`, `camera_clock_stopped=false`; preview stop và sau một
+  snapshot đều trả `camera_active=false`, `camera_clock_stopped=true`. Snapshot
+  có 8.226 byte, marker JPEG `FFD8...FFD9`; đọc trực tiếp GPIO15 khi nghỉ trả `0`.
+- **Giới hạn phần cứng:** `CAMERA_PWDN_PIN=-1`, vì vậy RESET/deinit/ép XCLK LOW
+  không cắt nguồn 3,3 V của OV5640. Nếu cần tắt nguồn hoàn toàn phải xác định chân
+  PWDN thật của bo hoặc dùng mạch công tắc nguồn; không tự gán một GPIO bất kỳ.

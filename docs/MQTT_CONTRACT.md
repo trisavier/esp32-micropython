@@ -20,12 +20,9 @@ mật khẩu Wi-Fi, broker credential, API key hoặc dữ liệu bí mật.
 | Topic | Publisher → Subscriber | QoS | Retain |
 | --- | --- | ---: | --- |
 | `smart-attendance/{device_id}/status` | ESP32 → FastAPI, Node-RED | 1 | Có |
-| `smart-attendance/{device_id}/events/attendance` | ESP32 → FastAPI | 1 | Không |
 | `smart-attendance/{device_id}/events/access` | ESP32 → FastAPI | 1 | Không |
 | `smart-attendance/{device_id}/events/security` | ESP32 → FastAPI, Node-RED | 1 | Không |
-| `smart-attendance/{device_id}/commands/door` | FastAPI → ESP32 | 1 | Không |
 | `smart-attendance/{device_id}/commands/enroll-fingerprint` | FastAPI → ESP32 | 1 | Không |
-| `smart-attendance/{device_id}/commands/enroll-rfid` | FastAPI → ESP32 | 1 | Không |
 | `smart-attendance/{device_id}/commands/capture-face` | FastAPI → ESP32 | 1 | Không |
 | `smart-attendance/{device_id}/responses` | ESP32 ↔ FastAPI | 1 | Không |
 
@@ -73,13 +70,13 @@ Heartbeat online:
 | `event_id` | string | Có | UUID unique toàn hệ thống. |
 | `correlation_id` | string | Có | UUID liên kết event với response/command. |
 | `device_id` | string | Có | Phải khớp topic. |
-| `source` | string | Có | `fingerprint`, `rfid` hoặc `security`. |
+| `source` | string | Có | `fingerprint` hoặc `security`. |
 | `uptime_ms` | integer | Có | Uptime device. |
 | `timestamp` | string hoặc null | Có | Thời gian device nếu đã đồng bộ; có thể `null`. |
-| `action` | string | Có | Loại yêu cầu, ví dụ `ATTENDANCE_SCAN`. |
+| `action` | string | Có | Loại yêu cầu; vân tay dùng `ACCESS_REQUEST`. |
 | `payload` | object | Có | Dữ liệu theo action. |
 
-Fingerprint attendance:
+Fingerprint door-access request:
 
 ```json
 {
@@ -90,64 +87,39 @@ Fingerprint attendance:
   "source": "fingerprint",
   "uptime_ms": 125000,
   "timestamp": "2026-11-06T08:15:00+07:00",
-  "action": "ATTENDANCE_SCAN",
+  "action": "ACCESS_REQUEST",
   "payload": {
     "finger_id": 7
   }
 }
 ```
 
-RFID access request:
-
-```json
-{
-  "schema_version": "1.0",
-  "event_id": "45fc2ea1-d47a-4b88-af4b-5b93d15009c5",
-  "correlation_id": "605cd390-baf9-4c68-9201-e1e10e4b3798",
-  "device_id": "esp32-s3-cam-01",
-  "source": "rfid",
-  "uptime_ms": 130000,
-  "timestamp": "2026-11-06T08:16:00+07:00",
-  "action": "ACCESS_REQUEST",
-  "payload": {
-    "uid_normalized": "04A1B2C3"
-  }
-}
-```
-
 ## 7. Command envelope
 
-| Trường | Type | Bắt buộc | Mô tả |
-| --- | --- | --- | --- |
-| `schema_version` | string | Có | `1.0`. |
-| `command_id` | string | Có | UUID unique. |
-| `correlation_id` | string | Có | Giữ nguyên từ request nguồn hoặc do REST tạo. |
-| `device_id` | string | Có | Phải khớp topic. |
-| `action` | string | Có | Command action. |
-| `issued_at` | string | Có | ISO 8601 do backend tạo. |
-| `expires_at` | string | Có | ISO 8601; phải sau `issued_at`. |
-| `payload` | object | Có | Tham số command, có thể là object rỗng. |
-
-Door command:
+Command envelope dành cho enrollment/capture ở Giai đoạn 10. Theo quyết định
+ngày 2026-11-21, dự án không dùng servo và không có door command từ xa. Relay cục
+bộ chỉ được phép kích sau khi backend trả `GRANTED` và đã cấu hình GPIO an toàn;
+hiện relay mặc định tắt.
+RFID/RC522 được tạm hoãn ngày 2026-11-21 và không có topic trong contract đang chạy.
 
 ```json
 {
   "schema_version": "1.0",
-  "command_id": "1f3a574e-e95d-4f74-82db-1ebc2a14675c",
-  "correlation_id": "605cd390-baf9-4c68-9201-e1e10e4b3798",
+  "command_id": "8fb80ef6-8c8b-4bab-87c1-5d1b4f3be704",
+  "correlation_id": "168da1dc-055e-400b-8efd-ecb208cd686c",
   "device_id": "esp32-s3-cam-01",
-  "action": "OPEN_DOOR",
-  "issued_at": "2026-11-06T08:16:01+07:00",
-  "expires_at": "2026-11-06T08:16:11+07:00",
-  "payload": {
-    "open_seconds": 4,
-    "reason": "RFID_GRANTED"
-  }
+  "timestamp": "2026-11-22T17:19:07+07:00",
+  "action": "CAPTURE_FACE",
+  "payload": {}
 }
 ```
 
-ESP32 không thực hiện command khi `expires_at` đã qua, clock chưa đồng bộ,
-`device_id` sai hoặc `command_id` đã tồn tại trong cache xử lý gần đây.
+- `capture-face` dùng action `CAPTURE_FACE`, payload rỗng.
+- `enroll-fingerprint` dùng action `ENROLL_FINGERPRINT`, payload chứa
+  `finger_id` từ 0 đến 999; firmware tiếp tục kiểm tra capacity thật của AS608.
+- ESP32 phản hồi `ACCEPTED` trước khi dùng phần cứng, sau đó trả một trong
+  `COMPLETED`, `REJECTED`, `FAILED`.
+- Command trùng `command_id` không chạy lại; ESP32 publish lại response cuối đã cache.
 
 ## 8. Response envelope
 
@@ -167,95 +139,18 @@ ESP32 không thực hiện command khi `expires_at` đã qua, clock chưa đồn
 `command_id` và `event_id` không được đồng thời `null`; response chỉ tham chiếu
 một loại request.
 
-ACCEPTED response:
-
-```json
-{
-  "schema_version": "1.0",
-  "command_id": "1f3a574e-e95d-4f74-82db-1ebc2a14675c",
-  "event_id": null,
-  "correlation_id": "605cd390-baf9-4c68-9201-e1e10e4b3798",
-  "device_id": "esp32-s3-cam-01",
-  "responder": "device",
-  "status": "ACCEPTED",
-  "result": {
-    "action": "OPEN_DOOR"
-  },
-  "error_code": null,
-  "message": "Door command accepted"
-}
-```
-
-COMPLETED response:
-
-```json
-{
-  "schema_version": "1.0",
-  "command_id": "1f3a574e-e95d-4f74-82db-1ebc2a14675c",
-  "event_id": null,
-  "correlation_id": "605cd390-baf9-4c68-9201-e1e10e4b3798",
-  "device_id": "esp32-s3-cam-01",
-  "responder": "device",
-  "status": "COMPLETED",
-  "result": {
-    "door_state": "LOCKED",
-    "open_duration_ms": 4000
-  },
-  "error_code": null,
-  "message": "Door opened and relocked"
-}
-```
-
-REJECTED response:
-
-```json
-{
-  "schema_version": "1.0",
-  "command_id": "1f3a574e-e95d-4f74-82db-1ebc2a14675c",
-  "event_id": null,
-  "correlation_id": "605cd390-baf9-4c68-9201-e1e10e4b3798",
-  "device_id": "esp32-s3-cam-01",
-  "responder": "device",
-  "status": "REJECTED",
-  "result": null,
-  "error_code": "COMMAND_EXPIRED",
-  "message": "Door command has expired"
-}
-```
-
-FAILED response:
-
-```json
-{
-  "schema_version": "1.0",
-  "command_id": "1f3a574e-e95d-4f74-82db-1ebc2a14675c",
-  "event_id": null,
-  "correlation_id": "605cd390-baf9-4c68-9201-e1e10e4b3798",
-  "device_id": "esp32-s3-cam-01",
-  "responder": "device",
-  "status": "FAILED",
-  "result": {
-    "door_state": "LOCKED"
-  },
-  "error_code": "SERVO_ERROR",
-  "message": "Servo did not reach the requested position"
-}
-```
-
 Backend response cho fingerprint event dùng cùng envelope với `command_id` là
 `null`, `event_id` từ event, `responder` là `backend`, và `result` chứa
-`attendance_action`, `employee_id` và `event_time`.
+`access_result`, `reason`, `employee_id`, `door_action`, `execution_status` và
+`event_time`. `DENIED` là một quyết định nghiệp vụ hoàn tất, không phải lỗi vận chuyển.
 
 ## 9. Idempotency và thứ tự xử lý
 
-- `event_id` và `command_id` phải unique; khuyến nghị UUID v4.
+- `event_id` phải unique; khuyến nghị UUID v4.
 - FastAPI lưu/tra cứu `event_id` trước khi tạo dữ liệu để xử lý MQTT QoS 1.
-- ESP32 giữ cache bounded các `command_id` gần đây và không thực thi lại.
 - `correlation_id` không dùng làm unique key; nó chỉ nối một chuỗi thao tác.
-- `ACCEPTED` có thể đến trước `COMPLETED`; consumer không suy ra completion từ
-  việc đã nhận command.
 - Message không đúng schema, topic/device mismatch hoặc identifier không hợp lệ
-  bị reject và ghi log, không được làm cửa mở.
+  bị reject và ghi log.
 
 ## 10. Last Will, heartbeat và reconnect
 
@@ -278,4 +173,4 @@ Backend response cho fingerprint event dùng cùng envelope với `command_id` l
   retained mới.
 - Retry dùng backoff giới hạn 1, 2, 4, 8, 16 và tối đa 30 giây; không block
   camera hoặc ngoại vi.
-- Mất MQTT/backend không thay đổi trạng thái fail-safe: cửa vẫn khóa.
+- Mất MQTT/backend không được báo `GRANTED` hoặc kích relay.

@@ -4,90 +4,223 @@
 
 ```text
 STAGE_0_STATUS = HARDWARE_VALIDATED
-STAGE_1_STATUS = COMPLETED
-STAGE_2_STATUS = COMPLETED
-STAGE_3_STATUS = ACCEPTED_WITH_PARTIAL_SOAK
-STAGE_4_STATUS = COMPLETED
-STAGE_5_STATUS = COMPLETED
-STAGE_6_STATUS = WAITING_FOR_REAL_FACE_VALIDATION
+STAGE_1_STATUS = COMPLETED_REVISED_FOR_APPS_SCRIPT
+STAGE_2_STATUS = COMPLETED_REVISED_FOR_APPS_SCRIPT
+STAGE_3_STATUS = COMPLETED_REAL_10_MINUTE_SOAK
+STAGE_4_STATUS = COMPLETED_REAL_APPS_SCRIPT_INTEGRATION_TEST
+STAGE_5_STATUS = COMPLETED_REAL_APPS_SCRIPT_ATTENDANCE_TEST
+STAGE_6_STATUS = COMPLETED_REAL_FACE_VALIDATION
+STAGE_7_STATUS = COMPLETED_REAL_ESP32_CAMERA_HTTP_TEST
+STAGE_8_STATUS = COMPLETED_REAL_AS608_MQTT_GOOGLE_SHEETS_TEST
+STAGE_9_STATUS = COMPLETED_REAL_30_MINUTE_SOAK
+STAGE_10_STATUS = CORE_IMPLEMENTED_PENDING_BROKER_RESTART_AND_REAL_ENROLL
+STAGE_11_STATUS = IN_PROGRESS_ACCESS_API_AND_NODERED_FLOW_READY
+STORAGE_TARGET = GOOGLE_SHEETS_APPS_SCRIPT
 ```
 
 ESP32-S3-CAM đã chạy được MicroPython, nhận OV5640, Flash 16 MiB và PSRAM 8 MiB.
-Chuỗi chính đạt 100/100 JPEG VGA, Wi-Fi reconnect 1/1 và upload 20/20. Bài soak
-camera + Wi-Fi chạy ổn 6 phút 13 giây rồi được người dùng dừng, nên Giai đoạn 3
-được chấp nhận để tiếp tục nhưng không ghi sai HW-11 thành PASS 10 phút.
+Chuỗi chính đạt 100/100 JPEG VGA, Wi-Fi reconnect 1/1 và upload 20/20. Ngày
+2026-11-19, bài soak lại camera + Wi-Fi + TFT chạy đủ 602,4 giây với 112/112 JPEG
+hợp lệ, không reset hoặc tự tắt preview; sau khi dừng, camera và preview đều về
+trạng thái không hoạt động. HW-11 và cổng ổn định trước Giai đoạn 9 đã PASS.
 
-Dự án đang ở **Giai đoạn 6 — Face AI**. YuNet/SFace, enrollment, recognition,
-xóa profile và luồng recognition → AttendanceService đã vượt qua test model,
-MySQL và HTTP multipart bằng ảnh mẫu. Chưa đánh dấu hoàn tất cho tới khi kiểm
-thử enrollment/recognition với 3–5 người thật dùng trong demo.
+Nhóm đã quyết định thay MySQL bằng Google Sheets + Apps Script vào ngày
+2026-11-12. Kiến trúc/contract đã được cập nhật; EmployeeService và
+AttendanceService và FaceService đã chuyển sang Apps Script và vượt kiểm thử
+tích hợp lưu trữ thật. Bản MySQL cũ chỉ còn trong lịch sử Git.
+
+YuNet/SFace, enrollment, recognition, xóa profile và luồng recognition →
+AttendanceService đã có code. Embedding 128 float32 đã lưu/đọc đúng từng byte
+qua Apps Script Version 4. Giai đoạn 6 đã hoàn thành kiểm thử thật với 3 người,
+đủ các nhánh `NO_FACE`, `MULTIPLE_FACES`, `NOT_RECOGNIZED` và CHECK_IN/CHECK_OUT.
 
 ## Tài liệu thiết kế Giai đoạn 1
 
 - [Kiến trúc hệ thống](docs/SYSTEM_ARCHITECTURE.md)
+- [Apps Script Web API contract](docs/GOOGLE_APPS_SCRIPT_CONTRACT.md)
 - [REST API contract](docs/REST_API_CONTRACT.md)
 - [MQTT contract](docs/MQTT_CONTRACT.md)
 - [Mô hình dữ liệu](docs/DATA_MODEL.md)
 - [Kiểm thử phần cứng bị hoãn](docs/DEFERRED_HARDWARE_TESTS.md)
+- [TFT ILI9341 thay LCD1602](docs/TFT_DISPLAY.md)
 
-Giai đoạn 6 chưa triển khai MQTT, AS608, RC522, servo, Node-RED hoặc Google
-Sheets. Face AI chỉ tạo attendance và không gửi lệnh mở cửa.
+Apps Script đã được deploy bằng tài khoản Google thật, tạo đủ tám worksheet và
+vượt health/setup/Employee CRUD/Attendance/FaceProfiles integration test ngày
+2026-11-13.
+Giai đoạn 8 đã có driver AS608, credential mapping Apps Script và MQTT. AS608 thật
+trên COM19 đã PASS UART, enrollment
+và nhận dạng; ESP32 cũng đã kết nối Mosquitto qua LAN. Apps Script Stage 8 đã
+deploy thành Version 5 ngày 2026-11-19. Slot 1 đã bind với Employee 9 (Trí),
+event MQTT thật đã trả `COMPLETED` và row Google Sheets `source=fingerprint` đã
+được đọc lại đúng. Ngày 2026-11-21, kiến trúc được đổi thành camera chấm công và
+AS608 kiểm soát mở cửa; RC522/RFID vẫn bị hoãn. Source Giai đoạn 9 đã có topic
+`events/access`, action `access.process_fingerprint` và ghi `AccessEvents`, nhưng
+Apps Script Version 6 và lượt AS608 thật đã PASS ngày 2026-11-22. Relay thật vẫn
+chưa kiểm thử. Hai LED thường báo kết quả:
+xanh GPIO47 và đỏ GPIO48; không dùng WS2812 hoặc servo. Relay mặc định tắt cho
+tới khi nguồn, module relay và GPIO được xác nhận.
+Nút nhấn active-low ở GPIO39 yêu cầu đúng một lượt nhận diện khuôn mặt; firmware
+chống dội 50 ms, yêu cầu thả nút trước lượt tiếp theo và bỏ qua nhấn khi camera bận.
+Camera tắt ngay sau khi xử lý xong; kết quả/LED được giữ 5 giây rồi hai LED tắt và
+TFT trở về `CAMERA READY` để báo rõ thiết bị đã nghỉ.
+Giai đoạn 9 đã PASS soak 30 phút với 180/180 mẫu, 0 lỗi ngày 2026-11-22.
+Giai đoạn 10 đã bắt đầu: ESP32 publish heartbeat retained mỗi 15 giây,
+Last Will `OFFLINE`, backend validate heartbeat và đánh dấu stale sau 45 giây.
+MQTT command `capture-face` đã PASS phần cứng với chuỗi `ACCEPTED` rồi
+`COMPLETED`; command trùng ID chỉ phát lại response và không chạy camera lần hai.
+`enroll-fingerprint` đã PASS đường đi và nhánh validation an toàn; lượt enroll
+thật cần người vận hành đặt cùng một ngón tay hai lần. Giai đoạn 11 đã bổ sung
+`GET /api/v1/access-events`, Apps Script `access.list`, cài FlowFuse Dashboard 2
+và tạo flow riêng tại `nodered/smart-attendance-flow.json`. Flow đã được nhập
+vào `C:\Users\Admin\.node-red\flows.json` bằng cách hợp nhất, giữ nguyên flow
+cũ; source Apps Script mới cũng cần tạo
+một deployment version mới trước khi kiểm thử dashboard với dữ liệu thật.
+
+Địa chỉ giao diện demo duy nhất là
+`http://127.0.0.1:1880/dashboard/smart-attendance`. Dashboard đã gom trạng thái
+thiết bị, lịch sử điểm danh, access vân tay và form đăng ký khuôn mặt 3–5 ảnh.
+Trang `/face-test` chỉ giữ làm công cụ kỹ thuật dự phòng.
+
+LCD1602 đã được thay trong source bằng TFT SPI 2.8 inch 240x320, controller
+ILI9341 đã được người dùng xác nhận ngày 2026-11-19 và chạy landscape 320x240.
+TFT thật đã nhận lệnh SPI và hiện màu đỏ; layout attendance tổng hợp chạy không
+exception, sau đó camera + Wi-Fi + TFT vượt bài soak 602,4 giây. Firmware có thể
+hiển thị JPEG vừa chụp, trạng thái nhận diện, tên và CHECK_IN/CHECK_OUT. Phần hiển
+thị trực quan đủ toàn bộ màu/JPEG/overlay vẫn giữ trạng thái kiểm tra một phần,
+không được ghi sai thành PASS toàn bộ HW-13.
 
 Cây thư mục và trách nhiệm của từng vùng được mô tả tại
 [`docs/PROJECT_STRUCTURE.md`](docs/PROJECT_STRUCTURE.md).
 
-## Giai đoạn 4 — thiết lập MySQL và FastAPI
+## Migration Google Sheets + Apps Script
 
-### 1. Cài MySQL trực tiếp trên Windows
+Target mới:
 
-Cài MySQL Community Server 8.x bằng MySQL Installer, bật Windows service và ghi
-nhớ user/password cục bộ. Dự án không dùng Docker hoặc WSL.
-
-Kiểm tra MySQL client:
-
-```powershell
-mysql --version
+```text
+ESP32/Web → FastAPI → Apps Script Web App → Google Sheets
+                            └─────────────→ Google Drive (tùy chọn, private)
 ```
 
-### 2. Tạo cấu hình backend cục bộ
+- FastAPI tiếp tục chạy YuNet/SFace và giữ nguyên REST API.
+- Apps Script xác thực token, dùng `LockService` và ghi worksheet chuẩn hóa.
+- Embedding float32 được mã hóa Base64 trong `FaceProfiles`.
+- Ảnh JPEG enrollment mặc định không lưu; không dùng link Drive công khai.
+- Script nhóm cung cấp chỉ là tham khảo và chưa được deploy nguyên trạng.
 
-```powershell
-Copy-Item .\.env.example .\.env
-notepad .\.env
+Foundation, Employee/Attendance và FaceProfiles đã deploy, đồng thời vượt
+integration test thật. Giai đoạn 6 đã hoàn thành kiểm thử nhận diện bằng ảnh
+thật của 3 người. Xem contract trong `docs/`.
+
+### Cấu hình migration đã chuẩn bị ở Giai đoạn 2
+
+`.env.example` có các biến mới:
+
+```dotenv
+STORAGE_BACKEND=google_sheets
+APPS_SCRIPT_URL=https://script.google.com/macros/s/YOUR_DEPLOYMENT_ID/exec
+APPS_SCRIPT_TOKEN=YOUR_RANDOM_SECRET_TOKEN
+APPS_SCRIPT_TIMEOUT_SECONDS=10
+STORE_FACE_IMAGES=false
+FACE_CACHE_TTL_SECONDS=300
 ```
 
-Thay `MYSQL_USER` và `MYSQL_PASSWORD` bằng credential MySQL cục bộ. `.env` đã
-nằm trong `.gitignore` và không được commit.
+`backend/sheets_repository.py` đã có HTTPS JSON transport và đã gọi deployment
+thật thành công. EmployeeService, AttendanceService và FaceService dùng
+repository này. Active face embedding được cache trong RAM 300 giây, prewarm
+trong lúc căn chỉnh và được làm mới sau enrollment/delete. Token thật chỉ ghi trong `.env` và Script
+Properties.
 
-### 3. Tạo schema và seed demo
+### Deploy Apps Script foundation — cần thực hiện trên tài khoản Google
 
-Từ thư mục gốc dự án:
+1. Tạo một Google Spreadsheet mới, ví dụ `Smart Attendance Data`.
+2. Sao chép phần ID nằm giữa `/d/` và `/edit` trong URL của Spreadsheet.
+3. Mở **Extensions → Apps Script** từ Spreadsheet.
+4. Chép nội dung `google_apps_script/Code.gs` và `Setup.gs` vào hai file tương
+   ứng. Bật hiển thị manifest rồi chép `appsscript.json` nếu cần.
+5. Trong **Project Settings → Script Properties**, thêm:
 
-```powershell
-mysql --user=root --password --execute="SOURCE database/schema.sql"
+```text
+SPREADSHEET_ID = ID vừa sao chép
+API_TOKEN = chuỗi bí mật ít nhất 24 ký tự
 ```
 
-`database/schema.sql` tạo database `smart_attendance`, 8 bảng theo data
-contract, khóa ngoại, unique constraint, index, một thiết bị và ba nhân viên
-demo. Script không drop bảng và có thể chạy lại.
-
-### 4. Cài dependency và kiểm tra database
+Tạo token trên PowerShell từ thư mục dự án:
 
 ```powershell
-.\.venv\Scripts\python.exe -m pip install -r .\backend\requirements.txt
-.\.venv\Scripts\python.exe -m backend.database
+.\.venv\Scripts\python.exe -c "import secrets; print(secrets.token_urlsafe(32))"
 ```
 
-Lệnh thứ hai chỉ PASS khi `.env`, MySQL service, database và quyền user đều hợp
-lệ.
+6. Chọn hàm `setupSmartAttendance`, nhấn **Run** và cấp quyền. Hàm tạo tám
+   worksheet chuẩn; nếu gặp header sai nó dừng và không ghi đè dữ liệu.
+7. Chọn **Deploy → New deployment → Web app**:
+   - Execute as: **Me**.
+   - Who has access: **Anyone** để FastAPI gọi được; API vẫn được bảo vệ bằng
+     token.
+8. Sao chép URL kết thúc bằng `/exec`.
+9. Điền URL/token vào `.env` và tạm đặt:
 
-### 5. Chạy FastAPI chính
+```dotenv
+STORAGE_BACKEND=google_sheets
+APPS_SCRIPT_URL=https://script.google.com/macros/s/DEPLOYMENT_ID/exec
+APPS_SCRIPT_TOKEN=TOKEN_VUA_TAO
+```
+
+10. Chạy integration test thật:
+
+```powershell
+$env:RUN_APPS_SCRIPT_INTEGRATION_TESTS='1'
+.\.venv\Scripts\python.exe -m unittest discover -s .\tests -p "test_stage4_apps_script_integration.py" -v
+Remove-Item Env:\RUN_APPS_SCRIPT_INTEGRATION_TESTS
+```
+
+Test tạo một employee `GASTEST...`, kiểm tra create/get/list/update rồi chuyển
+employee test thành inactive. Không báo Giai đoạn 4 PASS nếu chưa có output thật
+từ lệnh này.
+
+Kết quả thật ngày 2026-11-13: Web App health trả `status=ok`,
+`setup_ready=true`; integration test chạy 1 test trong khoảng 24 giây và trả
+`OK`. Giai đoạn 4 được đánh dấu hoàn tất. Deployment URL, Spreadsheet ID và
+token thật chỉ tồn tại trong cấu hình cục bộ/Google, không ghi vào repository.
+
+## Giai đoạn 5 — Employee/Attendance trên Apps Script
+
+`backend/employee_service.py` và `backend/attendance_service.py` hiện gọi
+`backend/sheets_repository.py`. Apps Script thực hiện các action employee,
+device và attendance; toàn bộ read-check-write của attendance nằm dưới
+`ScriptLock`.
+
+Các quy tắc đã được kiểm tra thật:
+
+- replay cùng `event_id` trả lại đúng event cũ;
+- chống trùng dưới 30 giây xuyên nguồn face/fingerprint;
+- event đầu ngày là `CHECK_IN`, event thứ hai là `CHECK_OUT`, event thứ ba bị từ
+  chối;
+- thời gian do server `Asia/Ho_Chi_Minh` quyết định;
+- chuẩn hóa ngày do Google Sheets có thể trả cột ngày dưới dạng `Date`;
+- hai request đồng thời được tuần tự hóa và chỉ một request được ghi.
+
+Chạy integration test Giai đoạn 5:
+
+```powershell
+$env:RUN_STAGE5_APPS_SCRIPT_INTEGRATION_TESTS='1'
+try {
+    .\.venv\Scripts\python.exe -m unittest discover -s .\tests -p "test_stage5_apps_script_integration.py" -v
+} finally {
+    Remove-Item Env:\RUN_STAGE5_APPS_SCRIPT_INTEGRATION_TESTS -ErrorAction SilentlyContinue
+}
+```
+
+Kết quả thật ngày 2026-11-13 trên Apps Script Version 3: `2 tests`, thời gian
+`83.717s`, kết quả `OK`. Dữ liệu test dùng mã riêng và employee test được chuyển
+thành inactive để giữ audit; không báo PASS giả từ mock.
+
+## Chạy FastAPI và kiểm thử
 
 ```powershell
 .\.venv\Scripts\python.exe -m uvicorn backend.main:app --host 0.0.0.0 --port 8000
 ```
 
-Các endpoint hoạt động trong Giai đoạn 4:
+Các endpoint nền tảng:
 
 - `GET /health` — tương thích hướng dẫn cũ.
 - `GET /api/v1/health` — health contract chính thức.
@@ -97,44 +230,19 @@ Các endpoint hoạt động trong Giai đoạn 4:
 - `PATCH /api/v1/employees/{employee_id}` — đổi tên/trạng thái.
 - `GET /docs` — Swagger UI.
 
-Chạy kiểm thử không cần MySQL:
+Chạy toàn bộ kiểm thử:
 
 ```powershell
 .\.venv\Scripts\python.exe -m unittest discover -s .\tests -p "test_*.py" -v
 ```
 
-## Giai đoạn 5 — AttendanceService
-
-`backend/attendance_service.py` là điểm duy nhất áp dụng nghiệp vụ chấm công:
-
-- Chỉ nhận nguồn `face` hoặc `fingerprint`; RFID không tạo attendance.
-- `event_id` UUID v4 là khóa idempotency; gửi lại trả đúng kết quả cũ.
-- Event đầu ngày là `CHECK_IN`, event thứ hai là `CHECK_OUT`, tối đa hai event.
-- Chống trùng trong khoảng dưới 30 giây cho cùng nhân viên, kể cả khác nguồn.
-- Dùng thời gian server UTC+7 và cấu hình `SHIFT_START`, `SHIFT_END` trong `.env`.
-- Giao dịch MySQL khóa row nhân viên để tuần tự hóa các request cạnh tranh.
-
-Endpoint mới:
-
-- `GET /api/v1/attendance` — lọc theo khoảng ngày, nhân viên, thiết bị, nguồn và
-  phân trang.
-
-Giai đoạn này cố ý không tạo endpoint công khai để ghi attendance. Các adapter
-face/fingerprint tương lai sẽ gọi AttendanceService sau khi xác thực danh tính.
-
-Chạy toàn bộ kiểm thử với MySQL thật:
-
-```powershell
-$env:RUN_MYSQL_INTEGRATION_TESTS='1'
-.\.venv\Scripts\python.exe -m unittest discover -s .\tests -p "test_*.py" -v
-Remove-Item Env:\RUN_MYSQL_INTEGRATION_TESTS
-```
-
-## Giai đoạn 6 — Face AI
+## Giai đoạn 6 đã hoàn thành — Face AI + Google Sheets
 
 Backend dùng YuNet để phát hiện khuôn mặt và SFace để tạo embedding 128 chiều.
-Ảnh JPEG chỉ được xử lý trong RAM; MySQL chỉ lưu embedding trong
-`face_profiles`, không lưu ảnh thô.
+Ảnh JPEG chỉ được xử lý trong RAM. SFace embedding được chuẩn hóa thành đúng 128
+`float32` little-endian, mã hóa Base64 và lưu trong worksheet `FaceProfiles`;
+không lưu ảnh thô. `Employees.active_face_enrollment_id` chọn batch đang hoạt
+động, còn batch cũ được giữ làm audit.
 
 ### 1. Cài dependency và tải model
 
@@ -176,19 +284,340 @@ Ngưỡng cosine mặc định `0.363` lấy từ mốc LFW của SFace và cấ
 `FACE_RECOGNITION_THRESHOLD`. Phải đo lại bằng ảnh thật của nhóm demo trước khi
 chốt ngưỡng; không được đánh giá độ chính xác chỉ từ ảnh mẫu.
 
-### 3. Chạy test backend, MySQL và model
+### 3. Chạy test backend, model và Apps Script thật
 
 ```powershell
-$env:RUN_MYSQL_INTEGRATION_TESTS='1'
 $env:RUN_FACE_MODEL_TESTS='1'
 .\.venv\Scripts\python.exe -m unittest discover -s .\tests -p "test_*.py" -v
-Remove-Item Env:\RUN_MYSQL_INTEGRATION_TESTS
 Remove-Item Env:\RUN_FACE_MODEL_TESTS
 ```
 
-Điều kiện đóng Giai đoạn 6 còn thiếu: enrollment và nhận diện đúng 3–5 người
-thật, kiểm tra `NO_FACE`, `MULTIPLE_FACES`, `NOT_RECOGNIZED` và hiệu chỉnh ngưỡng
-trong điều kiện ánh sáng demo.
+Kiểm tra round-trip embedding trên deployment thật:
+
+```powershell
+$env:RUN_STAGE6_APPS_SCRIPT_INTEGRATION_TESTS='1'
+try {
+    .\.venv\Scripts\python.exe -m unittest discover -s .\tests -p "test_stage6_apps_script_integration.py" -v
+} finally {
+    Remove-Item Env:\RUN_STAGE6_APPS_SCRIPT_INTEGRATION_TESTS -ErrorAction SilentlyContinue
+}
+```
+
+Kết quả thật ngày 2026-11-13 trên Apps Script Version 4: `1 test`, `33.849s`,
+`OK`. Test tạo 3 embedding, đọc lại đúng 512 byte mỗi embedding, xóa active
+pointer và chuyển employee thử thành inactive; không dùng ảnh khuôn mặt giả để
+tuyên bố độ chính xác.
+
+Kết quả kiểm thử ảnh người thật ngày 2026-11-13:
+
+- Employee `7` đăng ký thành công 3 ảnh bằng model `opencv-sface-2021dec`; Sheets
+  trả đúng 3 active profile với index `1, 2, 3`.
+- Ảnh mới của Employee `7` được nhận diện đúng và tạo `CHECK_IN` lúc 18:52:22,
+  `CHECK_OUT` lúc 18:56:32 qua thiết bị `esp32-s3-cam-01`; cả hai confidence
+  `1.0` và đã được đọc lại từ Apps Script/Sheets.
+- Ảnh một người khác chưa đăng ký trả đúng `NOT_RECOGNIZED` (`Face was not
+  recognized`) và không tạo attendance.
+- JPEG trống 640×480 gửi end-to-end tới `/api/v1/faces/recognize` trả đúng HTTP
+  `422`, mã `NO_FACE` và không tạo attendance.
+- Employee `8` (Phương) đăng ký thành công 3 ảnh; Sheets trả đúng 3 active
+  profile. Một ảnh mới được nhận diện đúng và tạo `CHECK_IN` lúc 20:01:54 với
+  confidence `1.0`.
+- Employee `9` (Trí) có 3 active profile và đã tạo đủ `CHECK_IN`, `CHECK_OUT`.
+- Employee `10` (Luân) có 3 active profile, được nhận diện đúng và đã tạo
+  `CHECK_IN`. Đến ngày 2026-11-14 đã xác nhận đủ 3 người demo bằng dữ liệu thật.
+- Một JPEG chứa đồng thời hai khuôn mặt trả đúng HTTP `422`, mã
+  `MULTIPLE_FACES` (`Expected exactly one face, detected 2`). Kiểm tra trực tiếp
+  sau đó xác nhận số attendance của Employee `8`, `9`, `10` vẫn lần lượt là
+  `1`, `2`, `1`, nên request bị từ chối không tạo attendance.
+
+Giai đoạn 6 đã đóng ngày 2026-11-14: enrollment và nhận diện đúng 3 người thật,
+kiểm tra đủ `NO_FACE`, `MULTIPLE_FACES`, `NOT_RECOGNIZED`, CHECK_IN/CHECK_OUT và
+không có luồng mở cửa.
+
+## Giai đoạn 7 hiện tại — ESP32 Camera + HTTP
+
+Firmware Giai đoạn 7 đã được triển khai và kiểm tra bằng ESP32 thật:
+
+- `camera_handler.py` khởi tạo đúng OV5640, JPEG VGA và GPIO từ
+  `hardware_config.py`; `uasyncio.Lock` bảo đảm chỉ có một frame tại một thời
+  điểm.
+- `wifi_manager.py` kết nối/reconnect với timeout hữu hạn và không in mật khẩu.
+- `main.py` tạo UUID v4 cho `event_id` và `correlation_id`, gửi multipart trực
+  tiếp đến `/api/v1/faces/recognize`, retry lỗi transport hữu hạn với cùng
+  `event_id`, đọc JSON FastAPI và luôn giải phóng frame trong `finally`.
+- Firmware không chạy AI, không lưu JPEG vào microSD và không gọi Apps Script
+  trực tiếp.
+
+`firmware/secrets.py` cần dùng URL của máy tính trong cùng mạng LAN:
+
+```python
+SERVER_URL = "http://YOUR_PC_IP:8000/api/v1/faces/recognize"
+```
+
+Giữ backend chính chạy:
+
+```powershell
+.\.venv\Scripts\python.exe -m uvicorn backend.main:app --host 0.0.0.0 --port 8000
+```
+
+Để nhìn hướng camera trước khi chấm công, mở trang cục bộ sau (thay IP nếu bo
+nhận địa chỉ mới):
+
+```text
+http://127.0.0.1:8000/camera-preview?device=192.168.1.231
+```
+
+Trang này lấy từng JPEG rời qua FastAPI proxy, không dùng video stream. Bấm
+`Xem một ảnh` để kiểm tra ngay hoặc `Căn chỉnh trong 30 giây` để cập nhật gần
+một ảnh mỗi giây. Preview dùng JPEG QVGA `320×240` nhẹ hơn; trước khi nhận diện,
+firmware tự chuyển lại JPEG VGA `640×480`. Một frame chậm được thử lại tối đa ba
+lần thay vì dừng ngay. Nút `Chụp và chấm công` vẫn dùng được khi preview đang
+chạy, nên camera chuyển trực tiếp QVGA → VGA mà không cần tắt/mở lại trước ảnh
+nhận diện.
+FastAPI chỉ nhận frame trong RAM và không ghi ảnh preview
+ra ổ đĩa, Google Drive hay Google Sheets. ESP32 phải đang chạy device server ở
+cổng `8080`; trình duyệt không gọi chéo trực tiếp sang IP của bo.
+
+Device server giới hạn `writer.drain()` bằng `DEVICE_WRITE_TIMEOUT_MS=5000` để
+client ngắt kết nối không giữ khóa camera vô hạn. Proxy dùng timeout ngắn cho
+snapshot và timeout riêng 45 giây cho nhận diện vì YuNet/SFace và Apps Script
+có thể cần lâu hơn một lần chụp preview.
+
+Snapshot proxy tái sử dụng một HTTP/1.1 keep-alive connection tối đa 64 request
+và đóng khi idle 10 giây. Đây vẫn là các JPEG request/response độc lập, không
+phải MJPEG/video stream, nên giữ đúng ràng buộc trong `PROJECT_CONTEXT.md`.
+
+Để giảm nhiệt, trạng thái chờ dùng Wi-Fi `PM_PERFORMANCE`; camera native được
+deinit và firmware giành lại GPIO15, ép XCLK xuống LOW. Việc kéo GPIO15 rõ ràng
+là cần thiết vì chỉ kiểm tra `camera_active=false` không chứng minh xung XCLK của
+ESP32-S3 đã dừng. Health trả thêm `camera_clock_stopped=true` khi GPIO15 đã được
+đặt và đọc lại ở mức LOW. Chỉ phiên căn chỉnh/nhận diện ngắn mới dùng `PM_NONE`;
+kết thúc phiên sẽ tự trở về trạng thái mát hơn. Watchdog 35 giây cũng thực hiện
+cleanup nếu trình duyệt đóng mà không gửi lệnh dừng.
+
+Bo hiện khai báo `PWDN=-1`, nên RESET phần mềm không cắt nguồn 3,3 V cấp cho
+OV5640. Cảm biến có thể vẫn hơi ấm dù XCLK đã dừng; muốn tắt nguồn hoàn toàn cần
+bo nối được chân PWDN thật hoặc thêm mạch công tắc nguồn phù hợp, không tự gán
+một GPIO chưa được xác nhận vào `CAMERA_PWDN_PIN`.
+
+Trong lúc bắt đầu preview, FastAPI prewarm YuNet/SFace và active profiles ở tác
+vụ nền. Recognition không gọi riêng `attendance.find_by_event_id` và
+`devices.get` nữa vì `attendance.process` đã kiểm tra replay + trạng thái thiết
+bị dưới `ScriptLock`; replay gần nhất vẫn được cache bounded trong RAM. Nhờ đó
+mỗi lần chấm công giảm hai round-trip tới Apps Script mà không bỏ kiểm tra tại
+biên ghi dữ liệu.
+
+Nạp firmware ứng dụng lên bo, thay `COM4` bằng cổng thật:
+
+```powershell
+.\.venv\Scripts\python.exe -m mpremote connect COM4 fs cp .\firmware\secrets.py :secrets.py
+.\.venv\Scripts\python.exe -m mpremote connect COM4 fs cp .\firmware\hardware_config.py :hardware_config.py
+.\.venv\Scripts\python.exe -m mpremote connect COM4 fs cp .\firmware\camera_handler.py :camera_handler.py
+.\.venv\Scripts\python.exe -m mpremote connect COM4 fs cp .\firmware\wifi_manager.py :wifi_manager.py
+.\.venv\Scripts\python.exe -m mpremote connect COM4 fs cp .\firmware\main.py :main.py
+```
+
+Đứng trước camera bằng khuôn mặt đã đăng ký, sau đó chạy đúng một lần và lưu
+log:
+
+```powershell
+.\.venv\Scripts\python.exe -m mpremote connect COM4 exec "import main; main.run_once()" 2>&1 | Tee-Object -FilePath .\stage7_camera_http.log
+```
+
+`AUTO_RECOGNIZE_ON_BOOT` mặc định là `False`, vì reset bo không được tự tạo lượt
+chấm công.
+
+Kết quả phần cứng thật ngày 2026-11-14:
+
+- `COM19` boot MicroPython v1.26.1, đúng variant Octal-SPIRAM; flash báo
+  `16777216` byte và esptool nhận PSRAM 8 MB.
+- Module gắn ngược trên bo nên `camera_handler.py` áp dụng đồng thời
+  `vflip=True` và `hmirror=True`; frame kiểm tra sau đó đúng chiều và có khuôn
+  mặt trọn vẹn.
+- ESP32 kết nối Wi-Fi, OV5640 chụp JPEG VGA 14.533 byte hợp lệ và gửi multipart
+  tới FastAPI thành công ngay lần đầu.
+- FastAPI nhận diện đúng Employee `9` (`Trí`), tạo `CHECK_IN` với confidence
+  `0.61294808` và trả `[RESULT] STAGE7_HTTP=PASS`.
+- `event_id` `5a6bc65d-39ed-4a71-bed5-3d842c2ee163` được đọc lại trực tiếp từ
+  Google Sheets qua Apps Script với đúng thiết bị `esp32-s3-cam-01`, nguồn
+  `face`, thời gian `2026-11-14T09:06:09.318+07:00`.
+- Frame được release trong `finally`, heap còn 8.302.512 byte, camera deinit;
+  không có reset, treo hoặc retry.
+- Device server và FastAPI proxy đã được kiểm tra thật với IP `192.168.1.231`:
+  health nhận đúng `OV5640`; snapshot trả HTTP `200`, `image/jpeg`, 16.598 byte,
+  header `FF D8` và footer `FF D9`.
+- Preview tối ưu QVGA + `PM_NONE` đạt `15/15` JPEG, không timeout; request qua
+  FastAPI trung bình 0,378 giây, chậm nhất 1,072 giây. Trang nghỉ 0,5 giây giữa
+  hai request nên tốc độ thực tế gần một ảnh mỗi 0,9 giây.
+- Cơ chế giảm nhiệt theo phiên đã được nạp/test trên `COM19`: preview start bật
+  QVGA, preview stop và recognition đều trả `camera_active=false`; Wi-Fi sau
+  recognition đo trực tiếp là `PM_PERFORMANCE` (`pm=1`), RSSI `-57 dBm`.
+- Watchdog phần cứng PASS: bật preview nhưng không gửi snapshot/stop, sau 37
+  giây health tự trở về `preview_active=false`, `camera_active=false`.
+- Recognition sau prewarm trả đúng `ATTENDANCE_ALREADY_COMPLETED` trong 5,112
+  giây và không tạo event mới. Replay Apps Script an toàn với event cũ mất
+  2,506–3,004 giây/request, nên đây là phần lớn độ trễ còn lại của kiến trúc
+  Google Sheets.
+- Tối ưu HTTP/1.1 keep-alive đã được nạp và benchmark thật ngày 2026-11-15
+  trên `COM19`, IP do router cấp lại là `192.168.1.236`: lượt xác nhận sạch đạt
+  `20/20` JPEG, không timeout, trung bình 0,656 giây/ảnh, nhanh nhất 0,122 giây,
+  P95 1,734 giây và chậm nhất 2,114 giây. Sau test, preview stop và health đều
+  xác nhận `preview_active=false`, `camera_active=false`.
+- Luồng nhận diện từ trạng thái camera nghỉ đã được sửa và kiểm tra thật ngày
+  2026-11-15: firmware tự khởi tạo lại OV5640 ở VGA trước khi chụp; proxy dùng
+  một socket mới cho lệnh nhận diện nhưng không retry lệnh này. `SERVER_URL`
+  cũng phải trỏ tới IPv4 hiện tại của máy chạy FastAPI; IP cũ khiến ESP32 báo
+  `ETIMEDOUT`. Lượt xác nhận sau sửa đi hết luồng trong 8,557 giây và trả
+  `NO_FACE` hợp lệ thay vì `CAMERA_DEVICE_UNAVAILABLE`; frame được release và
+  camera deinit sau phản hồi.
+
+Giai đoạn 7 đã hoàn thành. Giai đoạn 8 (AS608) chưa được triển khai trong bước
+này tại thời điểm log Stage 7 được ghi; trạng thái Stage 8 mới nằm ở phần kế
+tiếp.
+
+## Giai đoạn 8 đã hoàn thành — AS608 foundation (lịch sử)
+
+Phần mềm, phần cứng, MQTT, FastAPI, Apps Script và Google Sheets đã PASS
+end-to-end ngày 2026-11-19 theo thiết kế cũ. Các dòng dưới đây là bằng chứng lịch
+sử; runtime hiện tại đã được Giai đoạn 9 đổi sang fingerprint access:
+
+- `firmware/fingerprint.py` giao tiếp AS608 ở 57.600 baud bằng packet checksum,
+  xác minh password, đọc system parameters/template count, tìm Finger ID 16-bit
+  và hỗ trợ enrollment hai lần quét. Driver dùng search chuẩn `0x04` vì module
+  thật trả `0x17` cho biến thể high-speed `0x1B`.
+- `firmware/mqtt_client.py` publish QoS 1 tới
+  `smart-attendance/{device_id}/events/attendance`, subscribe response và giữ
+  cùng `event_id` khi chờ backend.
+- FastAPI chỉ nhận Finger ID qua MQTT, resolve `(device_id, finger_id)` trong
+  `FingerprintCredentials`, rồi gọi cùng `AttendanceService` với face.
+- Apps Script có `fingerprints.bind` và `fingerprints.resolve`; slot đã thuộc
+  nhân viên khác bị từ chối bằng `FINGERPRINT_SLOT_CONFLICT`.
+- `POST /api/v1/fingerprints/credentials` dùng để bind một template đã enroll;
+  endpoint không nhận hay lưu ảnh/template vân tay.
+- Fingerprint chỉ chấm công và không tạo access event. Biến thể dự án hiện tại
+  không có servo hoặc cơ cấu cửa.
+
+Kết quả đóng Stage 8:
+
+- Bind `(esp32-s3-cam-01, finger_id=1)` với Employee `9`, mã `NV01`, Trí.
+- AS608 thật trả `finger_id=1`, confidence `196`.
+- MQTT event `142b4ff5-7f49-4cd1-83ee-95bfb76804bc` nhận response `COMPLETED`.
+- Google Sheets đọc lại đúng `source=fingerprint`, `CHECK_IN`, confidence rỗng,
+  thời gian `2026-11-19T22:17:54.311+07:00`.
+- Phát lại cùng `event_id` trả kết quả cũ và tổng attendance vẫn bằng `1`.
+- Probe finger ID chưa đăng ký trả `FINGERPRINT_NOT_REGISTERED` và không tạo row.
+- Tại thời điểm đóng Stage 8, full suite có 89 test PASS, 6 test opt-in skip;
+  Apps Script mock Stage 4/5/6/8 PASS.
+- Luồng fingerprint không có topic/access action hoặc door command.
+
+Kết quả phần cứng thật ngày 2026-11-15:
+
+- MicroPython 1.26.1 nhận AS608 trên COM19 ở 57.600 baud, capacity `300`, security
+  level `3`; năm template test cũ đã được xóa theo yêu cầu người dùng.
+- Slot `1` và `2` được enroll lại; luồng sản phẩm `scan_once()` nhận đúng
+  `finger_id=1`, confidence `122`.
+- Phép chẩn đoán search chuẩn nhận slot `1`, confidence `193`; so sánh 1:1 đạt
+  `346`. Đây là bằng chứng thực tế dẫn đến việc thay high-speed search.
+- ESP32 kết nối Wi-Fi với IP LAN hợp lệ và kết nối Mosquitto trên máy backend ở
+  cổng `1883`; integration event-response Paho/Mosquitto cũng PASS.
+
+### 1. Deploy Apps Script Stage 8
+
+Cập nhật `google_apps_script/Code.gs` trong project Apps Script hiện tại, tạo
+deployment version mới rồi giữ URL `/exec` trong `.env`. `Setup.gs` không đổi
+header; worksheet `FingerprintCredentials` đã tồn tại từ schema version 1.
+
+### 2. Bật MQTT backend
+
+Mosquitto phải lắng nghe trên địa chỉ LAN và firewall chỉ cho phép mạng riêng.
+Điền `.env` nhưng không commit credential:
+
+```dotenv
+MQTT_ENABLED=true
+MQTT_HOST=127.0.0.1
+MQTT_PORT=1883
+MQTT_USERNAME=
+MQTT_PASSWORD=
+```
+
+Khởi động lại FastAPI sau khi đổi `.env`:
+
+```powershell
+.\.venv\Scripts\python.exe -m uvicorn backend.main:app --host 0.0.0.0 --port 8000
+```
+
+### 3. Nạp thư viện và firmware MicroPython
+
+Thay `COM19` nếu cổng thay đổi. `umqtt.simple` là package MicroPython chính
+thức cần được cài trên bo:
+
+```powershell
+.\.venv\Scripts\python.exe -m mpremote connect COM19 mip install umqtt.simple
+.\.venv\Scripts\python.exe -m mpremote connect COM19 fs cp .\firmware\hardware_config.py :hardware_config.py
+.\.venv\Scripts\python.exe -m mpremote connect COM19 fs cp .\firmware\fingerprint.py :fingerprint.py
+.\.venv\Scripts\python.exe -m mpremote connect COM19 fs cp .\firmware\mqtt_client.py :mqtt_client.py
+.\.venv\Scripts\python.exe -m mpremote connect COM19 fs cp .\firmware\door_lock.py :door_lock.py
+.\.venv\Scripts\python.exe -m mpremote connect COM19 fs cp .\firmware\tft_display.py :tft_display.py
+.\.venv\Scripts\python.exe -m mpremote connect COM19 fs cp .\firmware\main.py :main.py
+```
+
+Trong `firmware/secrets.py`, có thể thêm cấu hình MQTT cùng IP LAN của máy chạy
+Mosquitto. Nếu `MQTT_HOST` chưa có, firmware hiện lấy host từ `SERVER_URL` Stage
+7; không in nội dung file secret ra log. Giữ
+Giữ `AUTO_START_FINGERPRINT_ACCESS=False` trong bản cấu hình mẫu cho tới khi
+end-to-end test thành công. Trên bo COM19 đã kiểm chứng, cờ này hiện được bật để
+AS608 tự quét khi người dùng đặt ngón tay.
+
+### 4. Enroll và bind một template
+
+Enroll trực tiếp trên AS608, ví dụ slot `7`:
+
+```powershell
+.\.venv\Scripts\python.exe -m mpremote connect COM19 exec "import main; main.enroll_fingerprint(7)"
+```
+
+Sau khi Apps Script Stage 8 đã deploy, bind slot đó với nhân viên hiện có:
+
+```powershell
+$body = @{ employee_id = 9; device_id = 'esp32-s3-cam-01'; finger_id = 7 } | ConvertTo-Json
+Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:8000/api/v1/fingerprints/credentials' -ContentType 'application/json' -Body $body
+```
+
+### 5. Chạy đúng một lượt kiểm tra phần cứng
+
+```powershell
+.\.venv\Scripts\python.exe -m mpremote connect COM19 exec "import main; main.run_fingerprint_once()" 2>&1 | Tee-Object -FilePath .\stage8_fingerprint_mqtt.log
+```
+
+Chỉ ghi Stage 8 PASS khi log thật có AS608 capacity/template count, đúng
+`finger_id`, MQTT response `COMPLETED`, row `source=fingerprint` xuất hiện trong
+Google Sheets và không có door/access event.
+
+## Giai đoạn 9 — AS608 kiểm soát mở cửa, RFID tạm hoãn
+
+Theo yêu cầu ngày 2026-11-21, camera chỉ tạo attendance còn AS608 gửi
+`ACCESS_REQUEST` để backend quyết định `GRANTED`/`DENIED`. Apps Script ghi mọi
+quyết định vào `AccessEvents`; quét vân tay không tạo thêm `AttendanceEvents`.
+RC522 không nằm trong runtime và chỉ được xem xét lại sau khi hệ thống lõi ổn định.
+
+Relay được thiết kế fail-secure: `DOOR_RELAY_ENABLED=False` và
+`DOOR_RELAY_PIN=None` theo mặc định. Vì chưa xác nhận module relay, nguồn khóa và
+chân GPIO nên hiện tại kết quả chỉ hiển thị trên TFT/hai LED, chưa tác động cửa
+thật. Không nối tải khóa điện trực tiếp vào GPIO ESP32 và không dùng servo.
+
+Nút quét mặt nối giữa GPIO39 và GND, dùng điện trở kéo lên nội bộ. Không nối nút
+trực tiếp với 3.3V và không cần điện trở kéo ngoài. Khi bấm nút, TFT hiển thị
+ba frame QVGA liên tiếp phủ toàn màn 320×240 để người dùng căn mặt; sau đó
+camera chuyển sang VGA, giữ ảnh nhận diện trên màn trong lúc chờ kết quả.
+Test cục bộ không tạo attendance trên COM19 đã trả `TFT_LIVE_PREVIEW=PASS` ngày
+2026-11-21; driver tương thích cả decoder `decode()` v0.5.0 trên bo và
+`decode_into()` của phiên bản mới.
+
+Nút CANCEL/RESET nối giữa GPIO2 và GND, cũng dùng pull-up nội bộ. Nút này buộc
+camera/preview về nghỉ, tắt LED, xóa ảnh cuối và đưa TFT về `CAMERA READY`; nó
+không xóa attendance mà backend đã ghi. Sau khi camera native deinit, firmware
+ép XCLK GPIO15 xuống LOW; có thể xác nhận qua `camera_clock_stopped=true` ở
+device health. GPIO2 không còn dùng cho buzzer.
 
 ## Firmware được chọn
 
@@ -201,7 +630,7 @@ Firmware thực sự vượt qua bài test phần cứng là bản phát hành `
 
 ```text
 mpy_cam-v1.26.1-ESP32_GENERIC_S3-SPIRAM_OCT.zip
-ZIP SHA-256: eadfcd514722bb7a6aeb2878b93ed4875c32f9d02e48d5069ba2dabfc1ce9bf
+ZIP SHA-256: eadfcd514722bb7a6aeb2878b93ed4875c32f9d02e48d5069ba2dabcfc1ce9bf
 BIN SHA-256: 8ac359241ee39799d71bec0212238b2e02f8c5162f407157cf61d2be69b1786b
 ```
 
@@ -327,10 +756,12 @@ mở serial ở 115200 baud. REPL phải hiện dấu nhắc `>>>`.
 
 ## 6. Phạm vi firmware hiện tại
 
-Bước tổ chức cấu trúc này chỉ sử dụng binary camera đã có trong `firmware/` và
-không yêu cầu Docker, WSL hoặc custom build. Nếu binary không chạy trên bo thật,
-việc đánh giá custom build sẽ được thực hiện ở một bước riêng sau khi có log
-phần cứng.
+Firmware tiếp tục dùng binary camera đã được kiểm chứng, không yêu cầu Docker,
+WSL hoặc custom build. Giai đoạn 7 đã thêm luồng camera → HTTP → FastAPI; Stage
+8 đã thêm AS608/MQTT và Apps Script fingerprint. TFT ILI9341 đã được bật trên bo
+thật và vượt cổng ổn định 10 phút. Stage 9 đổi AS608 sang access và tiếp tục hoãn
+RC522; firmware không chứa driver hoặc vòng lặp RFID. GPIO47/48 điều khiển hai LED
+thường xanh/đỏ; không dùng WS2812 hoặc servo.
 
 ## 7. Upload file lên ESP32
 
@@ -390,6 +821,7 @@ Chỉ kết luận PASS khi log thật thể hiện đầy đủ:
 - Các mẫu `[MEM]` sau `gc.collect()` không giảm liên tục.
 - `[RESULT] HARDWARE_TEST_SEQUENCE=COMPLETED`.
 
-Log bo thật đã xác nhận toàn bộ chuỗi chính. Riêng soak camera + Wi-Fi 10 phút
-được dừng thủ công ở 6 phút 13 giây, nên được ghi
-`ACCEPTED_WITH_PARTIAL_SOAK`, không ghi sai thành PASS 10 phút.
+Log bo thật đã xác nhận toàn bộ chuỗi chính. Lần soak ban đầu được dừng thủ công
+ở 6 phút 13 giây; lần xác nhận lại ngày 2026-11-19 đã chạy camera + Wi-Fi + TFT
+đủ 602,4 giây với 112/112 JPEG hợp lệ. Không có reset, JPEG hỏng hoặc preview tự
+tắt; lệnh dừng trả camera và preview về `false`.

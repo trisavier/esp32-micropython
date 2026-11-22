@@ -1,4 +1,4 @@
-"""Pydantic request and response schemas through Stage 6."""
+"""Pydantic request and response schemas through Stage 8."""
 
 from __future__ import annotations
 
@@ -167,6 +167,99 @@ class AttendanceList(BaseModel):
     total: int
 
 
+AccessResult = Literal["GRANTED", "DENIED"]
+
+
+class AccessEmployee(BaseModel):
+    id: int
+    employee_code: str
+    full_name: str
+
+
+class AccessRecord(BaseModel):
+    """One fingerprint access decision returned by ``GET /api/v1/access-events``."""
+
+    event_id: str
+    employee_id: int | None
+    employee: AccessEmployee | None
+    device_id: str
+    finger_id: int
+    access_result: AccessResult
+    reason: str
+    event_time: datetime
+    door_action: Literal["UNLOCK", "KEEP_LOCKED"]
+    execution_status: str
+
+
+class AccessList(BaseModel):
+    items: list[AccessRecord]
+    page: int
+    page_size: int
+    total: int
+
+
+class FingerprintCredentialBind(BaseModel):
+    """Bind an already-enrolled AS608 template slot to an employee."""
+
+    employee_id: int = Field(gt=0)
+    device_id: str = Field(min_length=3, max_length=64)
+    finger_id: int = Field(ge=0, le=999)
+
+    @field_validator("device_id", mode="before")
+    @classmethod
+    def strip_fingerprint_device_id(cls, value: object) -> object:
+        if isinstance(value, str):
+            return value.strip()
+        return value
+
+
+class FingerprintCredential(BaseModel):
+    credential_id: UUID
+    employee_id: int
+    device_id: str
+    finger_id: int
+    active: bool
+    created_at: datetime
+
+
+class FingerprintScanPayload(BaseModel):
+    finger_id: int = Field(ge=0, le=999)
+
+
+class FingerprintEnrollCommandInput(BaseModel):
+    """Payload for remote enrollment into one explicit AS608 template slot."""
+
+    finger_id: int = Field(ge=0, le=999)
+
+
+class FingerprintAccessEvent(BaseModel):
+    """MQTT fingerprint access request validated before authorization."""
+
+    schema_version: Literal["1.0"]
+    event_id: UUID
+    correlation_id: UUID
+    device_id: str = Field(min_length=3, max_length=64)
+    source: Literal["fingerprint"]
+    uptime_ms: int = Field(ge=0)
+    timestamp: datetime | None = None
+    action: Literal["ACCESS_REQUEST"]
+    payload: FingerprintScanPayload
+
+    @field_validator("event_id", "correlation_id")
+    @classmethod
+    def require_fingerprint_uuid_v4(cls, value: UUID) -> UUID:
+        if value.version != 4:
+            raise ValueError("event_id and correlation_id must be UUID v4")
+        return value
+
+    @field_validator("device_id", mode="before")
+    @classmethod
+    def normalize_fingerprint_device_id(cls, value: object) -> object:
+        if isinstance(value, str):
+            return value.strip()
+        return value
+
+
 class AttendanceHistoryFilters(BaseModel):
     """Normalized filters passed from the route to the service."""
 
@@ -188,6 +281,32 @@ class AttendanceHistoryFilters(BaseModel):
 
     @model_validator(mode="after")
     def validate_date_range(self) -> "AttendanceHistoryFilters":
+        if self.date_from and self.date_to and self.date_from > self.date_to:
+            raise ValueError("date_from must be on or before date_to")
+        return self
+
+
+class AccessHistoryFilters(BaseModel):
+    """Normalized filters passed to the fingerprint access history service."""
+
+    date_from: date | None = None
+    date_to: date | None = None
+    employee_id: int | None = Field(default=None, gt=0)
+    device_id: str | None = Field(default=None, max_length=64)
+    access_result: AccessResult | None = None
+    page: int = Field(default=1, ge=1)
+    page_size: int = Field(default=20, ge=1, le=100)
+
+    @field_validator("device_id", mode="before")
+    @classmethod
+    def strip_access_device_id(cls, value: object) -> object:
+        if isinstance(value, str):
+            value = value.strip()
+            return value or None
+        return value
+
+    @model_validator(mode="after")
+    def validate_access_date_range(self) -> "AccessHistoryFilters":
         if self.date_from and self.date_to and self.date_from > self.date_to:
             raise ValueError("date_from must be on or before date_to")
         return self

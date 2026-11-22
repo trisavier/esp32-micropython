@@ -1,0 +1,448 @@
+[
+  {
+    "id": "sa-flow",
+    "type": "tab",
+    "label": "Smart Attendance Dashboard",
+    "disabled": false,
+    "info": "Dashboard chỉ đọc dữ liệu từ FastAPI; không điều khiển mở cửa từ xa."
+  },
+  {
+    "id": "sa-ui-base",
+    "type": "ui-base",
+    "name": "Smart Attendance",
+    "path": "/dashboard",
+    "appIcon": "",
+    "includeClientData": true,
+    "acceptsClientConfig": [
+      "ui-notification",
+      "ui-control"
+    ],
+    "showPathInSidebar": false,
+    "headerContent": "page",
+    "navigationStyle": "default",
+    "titleBarStyle": "default",
+    "showReconnectNotification": true,
+    "notificationDisplayTime": 1,
+    "showDisconnectNotification": true,
+    "allowInstall": false,
+    "className": ""
+  },
+  {
+    "id": "sa-ui-theme",
+    "type": "ui-theme",
+    "name": "Smart Attendance Theme",
+    "colors": {
+      "surface": "#ffffff",
+      "primary": "#2563eb",
+      "bgPage": "#f8fafc",
+      "groupBg": "#ffffff",
+      "groupOutline": "#e2e8f0"
+    },
+    "sizes": {
+      "density": "default",
+      "pagePadding": "16px",
+      "groupGap": "16px",
+      "groupBorderRadius": "14px",
+      "widgetGap": "16px"
+    }
+  },
+  {
+    "id": "sa-ui-page",
+    "type": "ui-page",
+    "name": "Điểm danh",
+    "ui": "sa-ui-base",
+    "path": "/smart-attendance",
+    "icon": "fact_check",
+    "layout": "grid",
+    "theme": "sa-ui-theme",
+    "order": 1,
+    "className": "",
+    "visible": "true",
+    "disabled": "false"
+  },
+  {
+    "id": "sa-ui-group",
+    "type": "ui-group",
+    "name": "Tổng quan điểm danh",
+    "page": "sa-ui-page",
+    "width": 12,
+    "height": 0,
+    "order": 1,
+    "showTitle": false,
+    "className": "",
+    "visible": true,
+    "disabled": false
+  },
+  {
+    "id": "sa-enroll-page",
+    "type": "ui-page",
+    "name": "Đăng ký khuôn mặt",
+    "ui": "sa-ui-base",
+    "path": "/face-enrollment",
+    "icon": "person_add",
+    "layout": "grid",
+    "theme": "sa-ui-theme",
+    "order": 2,
+    "className": "",
+    "visible": "true",
+    "disabled": "false"
+  },
+  {
+    "id": "sa-enroll-group",
+    "type": "ui-group",
+    "name": "Đăng ký khuôn mặt",
+    "page": "sa-enroll-page",
+    "width": 12,
+    "height": 0,
+    "order": 1,
+    "showTitle": false,
+    "className": "",
+    "visible": true,
+    "disabled": false
+  },
+  {
+    "id": "sa-inject-employees",
+    "type": "inject",
+    "z": "sa-flow",
+    "name": "Refresh employees",
+    "props": [
+      {
+        "p": "payload"
+      }
+    ],
+    "repeat": "30",
+    "crontab": "",
+    "once": true,
+    "onceDelay": "1",
+    "topic": "",
+    "payload": "",
+    "payloadType": "date",
+    "x": 140,
+    "y": 360,
+    "wires": [
+      [
+        "sa-url-employees"
+      ]
+    ]
+  },
+  {
+    "id": "sa-url-employees",
+    "type": "function",
+    "z": "sa-flow",
+    "name": "Set employees URL",
+    "func": "msg.topic = 'employees'; msg.url = 'http://127.0.0.1:8000/api/v1/employees?page=1&page_size=100&active=true'; return msg;",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 360,
+    "y": 360,
+    "wires": [
+      [
+        "sa-http-employees"
+      ]
+    ]
+  },
+  {
+    "id": "sa-http-employees",
+    "type": "http request",
+    "z": "sa-flow",
+    "name": "FastAPI employees",
+    "method": "GET",
+    "ret": "obj",
+    "paytoqs": "ignore",
+    "url": "",
+    "tls": "",
+    "persist": false,
+    "proxy": "",
+    "insecureHTTPParser": false,
+    "authType": "",
+    "senderr": false,
+    "headers": [],
+    "x": 590,
+    "y": 360,
+    "wires": [
+      [
+        "sa-aggregate"
+      ]
+    ]
+  },
+  {
+    "id": "sa-inject-status",
+    "type": "inject",
+    "z": "sa-flow",
+    "name": "Refresh device status",
+    "props": [
+      {
+        "p": "payload"
+      }
+    ],
+    "repeat": "10",
+    "crontab": "",
+    "once": true,
+    "onceDelay": "1",
+    "topic": "",
+    "payload": "",
+    "payloadType": "date",
+    "x": 140,
+    "y": 120,
+    "wires": [
+      [
+        "sa-url-status"
+      ]
+    ]
+  },
+  {
+    "id": "sa-url-status",
+    "type": "function",
+    "z": "sa-flow",
+    "name": "Set status URL",
+    "func": "msg.topic = 'device'; msg.url = 'http://127.0.0.1:8000/api/v1/devices/esp32-s3-cam-01/mqtt-status'; return msg;",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 350,
+    "y": 120,
+    "wires": [
+      [
+        "sa-http-status"
+      ]
+    ]
+  },
+  {
+    "id": "sa-http-status",
+    "type": "http request",
+    "z": "sa-flow",
+    "name": "FastAPI device status",
+    "method": "GET",
+    "ret": "obj",
+    "paytoqs": "ignore",
+    "url": "",
+    "tls": "",
+    "persist": false,
+    "proxy": "",
+    "insecureHTTPParser": false,
+    "authType": "",
+    "senderr": false,
+    "headers": [],
+    "x": 590,
+    "y": 120,
+    "wires": [
+      [
+        "sa-aggregate"
+      ]
+    ]
+  },
+  {
+    "id": "sa-inject-attendance",
+    "type": "inject",
+    "z": "sa-flow",
+    "name": "Refresh attendance",
+    "props": [
+      {
+        "p": "payload"
+      }
+    ],
+    "repeat": "10",
+    "crontab": "",
+    "once": true,
+    "onceDelay": "1.5",
+    "topic": "",
+    "payload": "",
+    "payloadType": "date",
+    "x": 140,
+    "y": 200,
+    "wires": [
+      [
+        "sa-url-attendance"
+      ]
+    ]
+  },
+  {
+    "id": "sa-url-attendance",
+    "type": "function",
+    "z": "sa-flow",
+    "name": "Set attendance URL",
+    "func": "msg.topic = 'attendance'; msg.url = 'http://127.0.0.1:8000/api/v1/attendance?page=1&page_size=10'; return msg;",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 360,
+    "y": 200,
+    "wires": [
+      [
+        "sa-http-attendance"
+      ]
+    ]
+  },
+  {
+    "id": "sa-http-attendance",
+    "type": "http request",
+    "z": "sa-flow",
+    "name": "FastAPI attendance",
+    "method": "GET",
+    "ret": "obj",
+    "paytoqs": "ignore",
+    "url": "",
+    "tls": "",
+    "persist": false,
+    "proxy": "",
+    "insecureHTTPParser": false,
+    "authType": "",
+    "senderr": false,
+    "headers": [],
+    "x": 590,
+    "y": 200,
+    "wires": [
+      [
+        "sa-aggregate"
+      ]
+    ]
+  },
+  {
+    "id": "sa-inject-access",
+    "type": "inject",
+    "z": "sa-flow",
+    "name": "Refresh access events",
+    "props": [
+      {
+        "p": "payload"
+      }
+    ],
+    "repeat": "10",
+    "crontab": "",
+    "once": true,
+    "onceDelay": "2",
+    "topic": "",
+    "payload": "",
+    "payloadType": "date",
+    "x": 150,
+    "y": 280,
+    "wires": [
+      [
+        "sa-url-access"
+      ]
+    ]
+  },
+  {
+    "id": "sa-url-access",
+    "type": "function",
+    "z": "sa-flow",
+    "name": "Set access URL",
+    "func": "msg.topic = 'access'; msg.url = 'http://127.0.0.1:8000/api/v1/access-events?page=1&page_size=10'; return msg;",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 350,
+    "y": 280,
+    "wires": [
+      [
+        "sa-http-access"
+      ]
+    ]
+  },
+  {
+    "id": "sa-http-access",
+    "type": "http request",
+    "z": "sa-flow",
+    "name": "FastAPI access history",
+    "method": "GET",
+    "ret": "obj",
+    "paytoqs": "ignore",
+    "url": "",
+    "tls": "",
+    "persist": false,
+    "proxy": "",
+    "insecureHTTPParser": false,
+    "authType": "",
+    "senderr": false,
+    "headers": [],
+    "x": 590,
+    "y": 280,
+    "wires": [
+      [
+        "sa-aggregate"
+      ]
+    ]
+  },
+  {
+    "id": "sa-aggregate",
+    "type": "function",
+    "z": "sa-flow",
+    "name": "Aggregate dashboard data",
+    "func": "const failed = msg.payload && msg.payload.success === false; if (failed) { flow.set('sa_' + msg.topic + '_error', msg.payload.error ? msg.payload.error.message : 'Không thể tải dữ liệu'); } else { const value = msg.payload && msg.payload.data !== undefined ? msg.payload.data : msg.payload; flow.set('sa_' + msg.topic, value); flow.set('sa_' + msg.topic + '_error', null); } msg.payload = { device: flow.get('sa_device') || null, employees: flow.get('sa_employees') || {items: []}, attendance: flow.get('sa_attendance') || {items: [], total: 0}, access: flow.get('sa_access') || {items: [], total: 0}, access_error: flow.get('sa_access_error') || null, refreshed_at: new Date().toISOString() }; return msg;",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 830,
+    "y": 200,
+    "wires": [
+      [
+        "sa-dashboard",
+        "sa-enrollment"
+      ]
+    ]
+  },
+  {
+    "id": "sa-dashboard",
+    "type": "ui-template",
+    "z": "sa-flow",
+    "group": "sa-ui-group",
+    "page": "",
+    "ui": "",
+    "name": "Smart Attendance dashboard",
+    "order": 1,
+    "width": 12,
+    "height": 0,
+    "head": "",
+    "format": "<template>\n  <div class=\"sa-dash-container\">\n    <!-- Top Header Bar -->\n    <header class=\"sa-dash-header\">\n      <div class=\"sa-dash-brand\">\n        <div class=\"sa-logo-badge\">\n          <svg width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.2\" stroke-linecap=\"round\" stroke-linejoin=\"round\">\n            <path d=\"M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z\"/>\n          </svg>\n        </div>\n        <div>\n          <div class=\"sa-pill-badge\">HỆ THỐNG ĐIỂM DANH THÔNG MINH</div>\n          <h1 class=\"sa-main-title\">Trung tâm Giám sát Thiết bị & Điểm danh</h1>\n        </div>\n      </div>\n      <div class=\"sa-header-status\">\n        <div class=\"sa-live-tag\">\n          <span class=\"sa-live-pulse\"></span>\n          <span class=\"sa-live-point\"></span>\n          <span>TRỰC TIẾP</span>\n        </div>\n        <div class=\"sa-sync-time\">\n          <span class=\"sa-sync-icon\">⏱</span>\n          <span>Cập nhật: <strong>{{ state.refreshed_at ? formatClock(state.refreshed_at) : 'Đang đồng bộ...' }}</strong></span>\n        </div>\n      </div>\n    </header>\n\n    <!-- KPI / Metric Cards Grid -->\n    <div class=\"sa-cards-grid\">\n      <!-- Card 1: Device Status -->\n      <div class=\"sa-card sa-device-card\" :class=\"isOnline ? 'is-online' : 'is-offline'\">\n        <div class=\"sa-card-top\">\n          <span class=\"sa-card-label\">TRẠNG THÁI GATEWAY</span>\n          <span class=\"sa-status-badge\" :class=\"isOnline ? 'badge-online' : 'badge-offline'\">\n            <span class=\"sa-badge-dot\"></span>\n            {{ state.device ? state.device.status : 'OFFLINE' }}\n          </span>\n        </div>\n        <div class=\"sa-device-details\">\n          <div class=\"sa-device-title\">ESP32-S3 Camera & Vân tay</div>\n          <div class=\"sa-device-meta\">\n            <span class=\"sa-meta-tag\">Device: <code>esp32-s3-cam-01</code></span>\n            <span class=\"sa-meta-tag\">Firmware: <code>{{ state.device && state.device.firmware_version ? state.device.firmware_version : 'Chưa nhận heartbeat' }}</code></span>\n          </div>\n        </div>\n      </div>\n\n      <!-- Card 2: Latest Attendance -->\n      <div class=\"sa-card sa-latest-card\">\n        <div class=\"sa-card-top\">\n          <span class=\"sa-card-label\">ĐIỂM DANH GẦN NHẤT</span>\n          <span v-if=\"latestItem\" class=\"sa-action-chip\" :class=\"'chip-' + (latestItem.attendance_action || '').toLowerCase()\">\n            {{ latestItem.attendance_action }}\n          </span>\n        </div>\n        <div class=\"sa-latest-content\" v-if=\"latestItem\">\n          <div class=\"sa-avatar-circle\">\n            <span>{{ latestItem.employee_id }}</span>\n          </div>\n          <div class=\"sa-latest-info\">\n            <div class=\"sa-latest-name\">{{ latestName }}</div>\n            <div class=\"sa-latest-time\">{{ formatTime(latestItem.event_time) }}</div>\n          </div>\n        </div>\n        <div class=\"sa-empty-inline\" v-else>\n          <span>Chưa có bản ghi điểm danh nào</span>\n        </div>\n      </div>\n\n      <!-- Card 3: Summary Metrics -->\n      <div class=\"sa-card sa-stats-card\">\n        <div class=\"sa-card-top\">\n          <span class=\"sa-card-label\">TỔNG HỢP GHI NHẬN</span>\n          <span class=\"sa-count-tag\">{{ attendanceCount }} bản ghi</span>\n        </div>\n        <div class=\"sa-metric-stats\">\n          <div class=\"sa-stat-col\">\n            <span class=\"sa-stat-num text-green\">{{ checkInCount }}</span>\n            <span class=\"sa-stat-text\">Lượt Vào</span>\n          </div>\n          <div class=\"sa-stat-divider\"></div>\n          <div class=\"sa-stat-col\">\n            <span class=\"sa-stat-num text-purple\">{{ checkOutCount }}</span>\n            <span class=\"sa-stat-text\">Lượt Ra</span>\n          </div>\n          <div class=\"sa-stat-divider\"></div>\n          <div class=\"sa-stat-col\">\n            <span class=\"sa-stat-num text-teal\">{{ accessCount }}</span>\n            <span class=\"sa-stat-text\">Cửa vân tay</span>\n          </div>\n        </div>\n      </div>\n    </div>\n\n    <!-- Attendance Section Bar -->\n    <div class=\"sa-section-bar\">\n      <div class=\"sa-bar-title\">\n        <div class=\"sa-icon-bubble bubble-blue\">\n          <svg width=\"20\" height=\"20\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\">\n            <path d=\"M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2\"/>\n            <circle cx=\"9\" cy=\"7\" r=\"4\"/>\n            <path d=\"M23 21v-2a4 4 0 0 0-3-3.87\"/>\n            <path d=\"M16 3.13a4 4 0 0 1 0 7.75\"/>\n          </svg>\n        </div>\n        <div>\n          <h2>Nhật ký Điểm danh</h2>\n          <p>Hiển thị riêng biệt: Một bên Vào (Check-In) và Một bên Ra (Check-Out)</p>\n        </div>\n      </div>\n\n      <!-- View Switcher -->\n      <div class=\"sa-view-switch\">\n        <button \n          type=\"button\" \n          class=\"sa-switch-btn\" \n          :class=\"{ active: viewMode === 'split' }\" \n          @click=\"viewMode = 'split'\"\n        >\n          <svg width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"><rect x=\"3\" y=\"3\" width=\"8\" height=\"18\" rx=\"1\"/><rect x=\"13\" y=\"3\" width=\"8\" height=\"18\" rx=\"1\"/></svg>\n          <span>Một bên Vào / Một bên Ra</span>\n        </button>\n        <button \n          type=\"button\" \n          class=\"sa-switch-btn\" \n          :class=\"{ active: viewMode === 'all' }\" \n          @click=\"viewMode = 'all'\"\n        >\n          <svg width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"><line x1=\"8\" y1=\"6\" x2=\"21\" y2=\"6\"/><line x1=\"8\" y1=\"12\" x2=\"21\" y2=\"12\"/><line x1=\"8\" y1=\"18\" x2=\"21\" y2=\"18\"/><line x1=\"3\" y1=\"6\" x2=\"3.01\" y2=\"6\"/><line x1=\"3\" y1=\"12\" x2=\"3.01\" y2=\"12\"/><line x1=\"3\" y1=\"18\" x2=\"3.01\" y2=\"18\"/></svg>\n          <span>Bảng chung (Tất cả)</span>\n        </button>\n      </div>\n    </div>\n\n    <!-- MODE 1: Split View (Một bên Vào / Một bên Ra) -->\n    <div class=\"sa-split-grid\" v-if=\"viewMode === 'split'\">\n      <!-- Cột TRÁI: CHECK-IN (VÀO) -->\n      <div class=\"sa-col-card card-in\">\n        <div class=\"sa-col-header\">\n          <div class=\"sa-col-title\">\n            <span class=\"sa-bubble-dir in-bg\">\n              <svg width=\"18\" height=\"18\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\">\n                <path d=\"M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4\"/>\n                <polyline points=\"10 17 15 12 10 7\"/>\n                <line x1=\"15\" y1=\"12\" x2=\"3\" y2=\"12\"/>\n              </svg>\n            </span>\n            <div>\n              <h3>LƯỢT VÀO (CHECK-IN)</h3>\n              <p>Danh sách nhân viên ghi nhận vào ca</p>\n            </div>\n          </div>\n          <span class=\"sa-counter-badge in-counter\">{{ checkInCount }} lượt vào</span>\n        </div>\n\n        <div class=\"sa-table-wrapper\">\n          <table class=\"sa-data-table\" v-if=\"checkInItems.length\">\n            <thead>\n              <tr>\n                <th>THỜI GIAN</th>\n                <th>NHÂN VIÊN</th>\n                <th>NGUỒN</th>\n              </tr>\n            </thead>\n            <tbody>\n              <tr v-for=\"item in checkInItems\" :key=\"item.event_id\">\n                <td class=\"col-time\">\n                  <span class=\"sa-time-chip\">{{ formatTime(item.event_time) }}</span>\n                </td>\n                <td class=\"col-user\">\n                  <div class=\"sa-user-pill\">\n                    <span class=\"sa-dot-in\"></span>\n                    Nhân viên #{{ item.employee_id }}\n                  </div>\n                </td>\n                <td>\n                  <span class=\"sa-source-tag\" :class=\"'src-' + (item.source || '').toLowerCase()\">\n                    {{ item.source || 'FACE' }}\n                  </span>\n                </td>\n              </tr>\n            </tbody>\n          </table>\n          <div class=\"sa-table-empty\" v-else>\n            <div class=\"sa-empty-icon-wrap\">🟢</div>\n            <div class=\"sa-empty-heading\">Chưa có lượt vào (Check-in)</div>\n            <div class=\"sa-empty-sub\">Khi nhân viên điểm danh vào ca, dữ liệu sẽ hiển thị tại đây.</div>\n          </div>\n        </div>\n      </div>\n\n      <!-- Cột PHẢI: CHECK-OUT (RA) -->\n      <div class=\"sa-col-card card-out\">\n        <div class=\"sa-col-header\">\n          <div class=\"sa-col-title\">\n            <span class=\"sa-bubble-dir out-bg\">\n              <svg width=\"18\" height=\"18\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\">\n                <path d=\"M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4\"/>\n                <polyline points=\"16 17 21 12 16 7\"/>\n                <line x1=\"21\" y1=\"12\" x2=\"9\" y2=\"12\"/>\n              </svg>\n            </span>\n            <div>\n              <h3>LƯỢT RA (CHECK-OUT)</h3>\n              <p>Danh sách nhân viên ghi nhận ra ca</p>\n            </div>\n          </div>\n          <span class=\"sa-counter-badge out-counter\">{{ checkOutCount }} lượt ra</span>\n        </div>\n\n        <div class=\"sa-table-wrapper\">\n          <table class=\"sa-data-table\" v-if=\"checkOutItems.length\">\n            <thead>\n              <tr>\n                <th>THỜI GIAN</th>\n                <th>NHÂN VIÊN</th>\n                <th>NGUỒN</th>\n              </tr>\n            </thead>\n            <tbody>\n              <tr v-for=\"item in checkOutItems\" :key=\"item.event_id\">\n                <td class=\"col-time\">\n                  <span class=\"sa-time-chip\">{{ formatTime(item.event_time) }}</span>\n                </td>\n                <td class=\"col-user\">\n                  <div class=\"sa-user-pill\">\n                    <span class=\"sa-dot-out\"></span>\n                    Nhân viên #{{ item.employee_id }}\n                  </div>\n                </td>\n                <td>\n                  <span class=\"sa-source-tag\" :class=\"'src-' + (item.source || '').toLowerCase()\">\n                    {{ item.source || 'FACE' }}\n                  </span>\n                </td>\n              </tr>\n            </tbody>\n          </table>\n          <div class=\"sa-table-empty\" v-else>\n            <div class=\"sa-empty-icon-wrap\">🟣</div>\n            <div class=\"sa-empty-heading\">Chưa có lượt ra (Check-out)</div>\n            <div class=\"sa-empty-sub\">Khi nhân viên điểm danh ra về, dữ liệu sẽ hiển thị tại đây.</div>\n          </div>\n        </div>\n      </div>\n    </div>\n\n    <!-- MODE 2: Combined View (Bảng chung) -->\n    <div class=\"sa-content-box\" v-else>\n      <div class=\"sa-table-wrapper\">\n        <table class=\"sa-data-table\" v-if=\"state.attendance && state.attendance.items && state.attendance.items.length\">\n          <thead>\n            <tr>\n              <th>THỜI GIAN</th>\n              <th>MÃ NHÂN VIÊN</th>\n              <th>NGUỒN GHI NHẬN</th>\n              <th>HÀNH ĐỘNG</th>\n            </tr>\n          </thead>\n          <tbody>\n            <tr v-for=\"item in state.attendance.items\" :key=\"item.event_id\">\n              <td class=\"col-time\">\n                <span class=\"sa-time-chip\">{{ formatTime(item.event_time) }}</span>\n              </td>\n              <td class=\"col-user\">\n                <div class=\"sa-user-pill\">\n                  <span class=\"sa-user-dot\"></span>\n                  Nhân viên #{{ item.employee_id }}\n                </div>\n              </td>\n              <td>\n                <span class=\"sa-source-tag\" :class=\"'src-' + (item.source || '').toLowerCase()\">\n                  {{ item.source || 'FACE' }}\n                </span>\n              </td>\n              <td>\n                <span class=\"sa-action-tag\" :class=\"'act-' + (item.attendance_action || '').toLowerCase()\">\n                  {{ item.attendance_action }}\n                </span>\n              </td>\n            </tr>\n          </tbody>\n        </table>\n        <div class=\"sa-table-empty\" v-else>\n          <div class=\"sa-empty-icon-wrap\">📋</div>\n          <div class=\"sa-empty-heading\">Chưa có bản ghi điểm danh</div>\n          <div class=\"sa-empty-sub\">Dữ liệu điểm danh sẽ hiển thị tại đây khi có lượt mới.</div>\n        </div>\n      </div>\n    </div>\n\n    <!-- Door Access Log Section -->\n    <div class=\"sa-content-box\">\n      <div class=\"sa-box-header\">\n        <div class=\"sa-box-title\">\n          <div class=\"sa-icon-bubble bubble-teal\">\n            <svg width=\"20\" height=\"20\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\">\n              <rect x=\"3\" y=\"11\" width=\"18\" height=\"11\" rx=\"2\" ry=\"2\"/>\n              <path d=\"M7 11V7a5 5 0 0 1 10 0v4\"/>\n            </svg>\n          </div>\n          <div>\n            <h2>Lịch sử Truy cập Cửa / Vân tay</h2>\n            <p>Nhật ký đóng mở chốt khóa cửa điện tử từ ESP32</p>\n          </div>\n        </div>\n        <div class=\"sa-pill-counter\">{{ accessCount }} sự kiện</div>\n      </div>\n\n      <!-- Warning if Apps Script version mismatch -->\n      <div class=\"sa-alert-warn\" v-if=\"state.access_error\">\n        <div class=\"sa-warn-icon\">⚠️</div>\n        <div class=\"sa-warn-text\">\n          <strong>Cảnh báo API Access:</strong> {{ state.access_error }}. Hãy đảm bảo bạn đã deploy Google Apps Script version mới nhất.\n        </div>\n      </div>\n\n      <div class=\"sa-table-wrapper\">\n        <table class=\"sa-data-table\" v-if=\"state.access && state.access.items && state.access.items.length\">\n          <thead>\n            <tr>\n              <th>THỜI GIAN</th>\n              <th>NHÂN VIÊN</th>\n              <th>KẾT QUẢ MỞ CỬA</th>\n              <th>LÝ DO CHI TIẾT</th>\n            </tr>\n          </thead>\n          <tbody>\n            <tr v-for=\"item in state.access.items\" :key=\"item.event_id\">\n              <td class=\"col-time\">\n                <span class=\"sa-time-chip\">{{ formatTime(item.event_time) }}</span>\n              </td>\n              <td class=\"col-user\">\n                <div class=\"sa-emp-cell\">\n                  <div class=\"sa-emp-name\">{{ item.employee ? item.employee.full_name : 'Khách / Chưa đăng ký' }}</div>\n                  <div class=\"sa-emp-code\" v-if=\"item.employee && item.employee.employee_code\">{{ item.employee.employee_code }}</div>\n                </div>\n              </td>\n              <td>\n                <span class=\"sa-res-pill\" :class=\"item.access_result === 'GRANTED' ? 'res-granted' : 'res-denied'\">\n                  <span class=\"sa-res-icon\">{{ item.access_result === 'GRANTED' ? '✓' : '✕' }}</span>\n                  {{ item.access_result }}\n                </span>\n              </td>\n              <td class=\"col-reason\">\n                <span class=\"sa-reason-badge\">{{ item.reason || 'Xác thực tại cổng' }}</span>\n              </td>\n            </tr>\n          </tbody>\n        </table>\n        <div class=\"sa-table-empty\" v-else>\n          <div class=\"sa-empty-icon-wrap\">🔒</div>\n          <div class=\"sa-empty-heading\">Chưa có sự kiện truy cập cửa vân tay</div>\n          <div class=\"sa-empty-sub\">Các lượt quẹt vân tay mở cửa sẽ được lưu vết đầy đủ tại đây.</div>\n        </div>\n      </div>\n    </div>\n  </div>\n</template>\n<script>\nexport default {\n  data() {\n    return {\n      viewMode: 'split',\n      state: {\n        device: null,\n        attendance: { items: [], total: 0 },\n        access: { items: [], total: 0 },\n        access_error: null,\n        refreshed_at: null\n      }\n    };\n  },\n  watch: {\n    msg: {\n      immediate: true,\n      deep: true,\n      handler(value) {\n        if (value && value.payload) {\n          this.state = value.payload;\n        }\n      }\n    }\n  },\n  computed: {\n    isOnline() {\n      return this.state.device && this.state.device.status === 'ONLINE';\n    },\n    latestItem() {\n      return (this.state.attendance && this.state.attendance.items && this.state.attendance.items.length)\n        ? this.state.attendance.items[0]\n        : null;\n    },\n    latestName() {\n      const item = this.latestItem;\n      return item ? ('Nhân viên #' + item.employee_id) : '';\n    },\n    attendanceCount() {\n      return (this.state.attendance && this.state.attendance.items) ? this.state.attendance.items.length : 0;\n    },\n    accessCount() {\n      return (this.state.access && this.state.access.items) ? this.state.access.items.length : 0;\n    },\n    checkInItems() {\n      const items = (this.state.attendance && this.state.attendance.items) ? this.state.attendance.items : [];\n      return items.filter(item => (item.attendance_action || '').toUpperCase().includes('IN'));\n    },\n    checkOutItems() {\n      const items = (this.state.attendance && this.state.attendance.items) ? this.state.attendance.items : [];\n      return items.filter(item => (item.attendance_action || '').toUpperCase().includes('OUT'));\n    },\n    checkInCount() {\n      return this.checkInItems.length;\n    },\n    checkOutCount() {\n      return this.checkOutItems.length;\n    }\n  },\n  methods: {\n    formatTime(value) {\n      if (!value) return '-';\n      try {\n        const d = new Date(value);\n        return d.toLocaleDateString('vi-VN', {\n          day: '2-digit',\n          month: '2-digit',\n          year: 'numeric',\n          hour: '2-digit',\n          minute: '2-digit',\n          second: '2-digit'\n        });\n      } catch (e) {\n        return value;\n      }\n    },\n    formatClock(value) {\n      if (!value) return 'Đang cập nhật...';\n      try {\n        return new Date(value).toLocaleTimeString('vi-VN');\n      } catch (e) {\n        return value;\n      }\n    }\n  }\n};\n</script>\n<style>\n/* Đảm bảo khung tràn hết màn hình, không bị kẹt 1/2 màn hình và không có thanh cuộn trong */\n#nrdb-ui-group-sa-ui-group,\n#nrdb-ui-group-sa-ui-group > .v-card,\n.nrdb-ui-group:has(.sa-dash-container),\n.nrdb-ui-group:has(.sa-dash-container) > .v-card {\n  min-height: calc(100vh - 100px) !important;\n  height: auto !important;\n  width: 100% !important;\n  display: flex !important;\n  flex-direction: column !important;\n  flex: 1 1 auto !important;\n  background: #ffffff !important;\n  border-radius: 16px !important;\n  box-shadow: 0 4px 20px -2px rgba(0,0,0,0.05) !important;\n}\n\n.nrdb-ui-group:has(.sa-dash-container) .nrdb-layout-group--grid {\n  height: 100% !important;\n  display: flex !important;\n  flex-direction: column !important;\n  flex: 1 1 auto !important;\n  grid-template-rows: auto !important;\n  grid-auto-rows: auto !important;\n}\n\n.nrdb-ui-widget.nrdb-ui-template:has(.sa-dash-container) {\n  overflow: visible !important;\n  height: auto !important;\n  max-height: none !important;\n  flex: 1 1 auto !important;\n  display: flex !important;\n  flex-direction: column !important;\n}\n\n.sa-dash-container {\n  font-family: -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, sans-serif;\n  color: #1e293b;\n  width: 100%;\n  padding: 8px 6px 24px;\n  display: flex;\n  flex-direction: column;\n  flex: 1 1 auto;\n  box-sizing: border-box;\n}\n\n.sa-dash-header {\n  display: flex;\n  justify-content: space-between;\n  align-items: center;\n  flex-wrap: wrap;\n  gap: 14px;\n  background: #f8fafc;\n  border: 1px solid #e2e8f0;\n  border-radius: 12px;\n  padding: 16px 20px;\n  margin-bottom: 20px;\n}\n\n.sa-dash-brand {\n  display: flex;\n  align-items: center;\n  gap: 14px;\n}\n\n.sa-logo-badge {\n  width: 44px;\n  height: 44px;\n  border-radius: 12px;\n  background: linear-gradient(135deg, #2563eb, #1d4ed8);\n  color: #ffffff;\n  display: flex;\n  align-items: center;\n  justify-content: center;\n  box-shadow: 0 4px 10px rgba(37,99,235,0.22);\n}\n\n.sa-pill-badge {\n  font-size: 11px;\n  font-weight: 700;\n  letter-spacing: 0.08em;\n  color: #2563eb;\n  background: #eff6ff;\n  border: 1px solid #dbeafe;\n  display: inline-block;\n  padding: 2px 8px;\n  border-radius: 999px;\n  margin-bottom: 4px;\n}\n\n.sa-main-title {\n  margin: 0;\n  font-size: 20px;\n  font-weight: 700;\n  color: #0f172a;\n}\n\n.sa-header-status {\n  display: flex;\n  align-items: center;\n  gap: 12px;\n  flex-wrap: wrap;\n}\n\n.sa-live-tag {\n  display: inline-flex;\n  align-items: center;\n  gap: 6px;\n  background: #ecfdf5;\n  color: #059669;\n  border: 1px solid #a7f3d0;\n  padding: 4px 10px;\n  border-radius: 999px;\n  font-size: 11px;\n  font-weight: 700;\n  position: relative;\n}\n\n.sa-live-point {\n  width: 7px;\n  height: 7px;\n  border-radius: 50%;\n  background: #10b981;\n}\n\n.sa-live-pulse {\n  position: absolute;\n  left: 10px;\n  width: 7px;\n  height: 7px;\n  border-radius: 50%;\n  background: #10b981;\n  opacity: 0.75;\n  animation: sa-ping 1.6s cubic-bezier(0, 0, 0.2, 1) infinite;\n}\n\n@keyframes sa-ping {\n  0% { transform: scale(1); opacity: 0.8; }\n  75%, 100% { transform: scale(2.6); opacity: 0; }\n}\n\n.sa-sync-time {\n  font-size: 12px;\n  color: #64748b;\n  background: #ffffff;\n  border: 1px solid #e2e8f0;\n  padding: 5px 12px;\n  border-radius: 8px;\n  display: flex;\n  align-items: center;\n  gap: 6px;\n}\n\n.sa-sync-time strong {\n  color: #334155;\n}\n\n/* KPI Cards */\n.sa-cards-grid {\n  display: grid;\n  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));\n  gap: 16px;\n  margin-bottom: 20px;\n}\n\n.sa-card {\n  background: #ffffff;\n  border: 1px solid #e2e8f0;\n  border-radius: 12px;\n  padding: 16px 18px;\n  box-shadow: 0 1px 3px rgba(0,0,0,0.03);\n  display: flex;\n  flex-direction: column;\n  justify-content: space-between;\n  transition: transform 0.15s ease, box-shadow 0.15s ease;\n}\n\n.sa-card:hover {\n  transform: translateY(-2px);\n  box-shadow: 0 6px 16px rgba(0,0,0,0.06);\n}\n\n.sa-card-top {\n  display: flex;\n  justify-content: space-between;\n  align-items: center;\n  margin-bottom: 12px;\n}\n\n.sa-card-label {\n  font-size: 11px;\n  font-weight: 700;\n  letter-spacing: 0.06em;\n  color: #64748b;\n  text-transform: uppercase;\n}\n\n.sa-status-badge {\n  display: inline-flex;\n  align-items: center;\n  gap: 6px;\n  padding: 3px 10px;\n  border-radius: 999px;\n  font-size: 11px;\n  font-weight: 700;\n}\n\n.sa-badge-dot {\n  width: 7px;\n  height: 7px;\n  border-radius: 50%;\n}\n\n.badge-online {\n  background: #ecfdf5;\n  color: #047857;\n  border: 1px solid #a7f3d0;\n}\n\n.badge-online .sa-badge-dot {\n  background: #10b981;\n}\n\n.badge-offline {\n  background: #fef2f2;\n  color: #b91c1c;\n  border: 1px solid #fecaca;\n}\n\n.badge-offline .sa-badge-dot {\n  background: #ef4444;\n}\n\n.sa-device-card.is-online {\n  border-left: 4px solid #10b981;\n}\n\n.sa-device-card.is-offline {\n  border-left: 4px solid #ef4444;\n}\n\n.sa-device-title {\n  font-size: 15px;\n  font-weight: 700;\n  color: #0f172a;\n  margin-bottom: 6px;\n}\n\n.sa-device-meta {\n  display: flex;\n  flex-wrap: wrap;\n  gap: 8px;\n}\n\n.sa-meta-tag {\n  font-size: 11px;\n  color: #64748b;\n}\n\n.sa-meta-tag code {\n  background: #f1f5f9;\n  color: #334155;\n  padding: 2px 6px;\n  border-radius: 4px;\n  font-family: monospace;\n}\n\n.sa-action-chip {\n  padding: 3px 8px;\n  border-radius: 6px;\n  font-size: 11px;\n  font-weight: 700;\n}\n\n.chip-check_in {\n  background: #dcfce7;\n  color: #15803d;\n}\n\n.chip-check_out {\n  background: #ede9fe;\n  color: #6d28d9;\n}\n\n.sa-latest-content {\n  display: flex;\n  align-items: center;\n  gap: 12px;\n}\n\n.sa-avatar-circle {\n  width: 40px;\n  height: 40px;\n  border-radius: 50%;\n  background: #eff6ff;\n  border: 2px solid #bfdbfe;\n  color: #2563eb;\n  font-weight: 700;\n  font-size: 13px;\n  display: flex;\n  align-items: center;\n  justify-content: center;\n  flex-shrink: 0;\n}\n\n.sa-latest-name {\n  font-size: 15px;\n  font-weight: 700;\n  color: #0f172a;\n}\n\n.sa-latest-time {\n  font-size: 12px;\n  color: #64748b;\n  margin-top: 2px;\n}\n\n.sa-empty-inline {\n  color: #94a3b8;\n  font-size: 13px;\n  padding: 8px 0;\n}\n\n.sa-count-tag {\n  font-size: 11px;\n  color: #475569;\n  background: #f1f5f9;\n  padding: 2px 8px;\n  border-radius: 999px;\n  font-weight: 600;\n}\n\n.sa-metric-stats {\n  display: flex;\n  align-items: center;\n  justify-content: space-around;\n  padding-top: 4px;\n}\n\n.sa-stat-col {\n  text-align: center;\n}\n\n.sa-stat-num {\n  display: block;\n  font-size: 22px;\n  font-weight: 800;\n  line-height: 1.1;\n}\n\n.text-green { color: #10b981; }\n.text-purple { color: #8b5cf6; }\n.text-teal { color: #0d9488; }\n\n.sa-stat-text {\n  font-size: 11px;\n  color: #64748b;\n  font-weight: 600;\n  margin-top: 2px;\n}\n\n.sa-stat-divider {\n  width: 1px;\n  height: 32px;\n  background: #e2e8f0;\n}\n\n/* Section Bar & Switcher */\n.sa-section-bar {\n  display: flex;\n  justify-content: space-between;\n  align-items: center;\n  flex-wrap: wrap;\n  gap: 12px;\n  margin-bottom: 14px;\n}\n\n.sa-bar-title {\n  display: flex;\n  align-items: center;\n  gap: 12px;\n}\n\n.sa-icon-bubble {\n  width: 36px;\n  height: 36px;\n  border-radius: 10px;\n  display: flex;\n  align-items: center;\n  justify-content: center;\n  flex-shrink: 0;\n}\n\n.bubble-blue {\n  background: #eff6ff;\n  color: #2563eb;\n}\n\n.bubble-teal {\n  background: #f0fdfa;\n  color: #0d9488;\n}\n\n.sa-bar-title h2 {\n  margin: 0;\n  font-size: 17px;\n  font-weight: 700;\n  color: #0f172a;\n}\n\n.sa-bar-title p {\n  margin: 2px 0 0;\n  font-size: 12px;\n  color: #64748b;\n}\n\n.sa-view-switch {\n  display: inline-flex;\n  background: #f1f5f9;\n  padding: 3px;\n  border-radius: 9px;\n  gap: 4px;\n}\n\n.sa-switch-btn {\n  display: inline-flex;\n  align-items: center;\n  gap: 6px;\n  padding: 6px 14px;\n  border: none;\n  background: transparent;\n  color: #64748b;\n  font-size: 12px;\n  font-weight: 600;\n  border-radius: 7px;\n  cursor: pointer;\n  transition: all 0.15s ease;\n}\n\n.sa-switch-btn.active {\n  background: #ffffff;\n  color: #2563eb;\n  font-weight: 700;\n  box-shadow: 0 1px 3px rgba(0,0,0,0.08);\n}\n\n/* SPLIT GRID: Một bên Vào / Một bên Ra */\n.sa-split-grid {\n  display: grid;\n  grid-template-columns: repeat(auto-fit, minmax(420px, 1fr));\n  gap: 16px;\n  margin-bottom: 20px;\n}\n\n@media (max-width: 900px) {\n  .sa-split-grid {\n    grid-template-columns: 1fr;\n  }\n}\n\n.sa-col-card {\n  background: #ffffff;\n  border: 1px solid #e2e8f0;\n  border-radius: 12px;\n  padding: 16px 18px;\n  box-shadow: 0 1px 3px rgba(0,0,0,0.03);\n  display: flex;\n  flex-direction: column;\n}\n\n.card-in {\n  border-top: 3px solid #10b981;\n}\n\n.card-out {\n  border-top: 3px solid #8b5cf6;\n}\n\n.sa-col-header {\n  display: flex;\n  justify-content: space-between;\n  align-items: center;\n  margin-bottom: 12px;\n  flex-wrap: wrap;\n  gap: 8px;\n}\n\n.sa-col-title {\n  display: flex;\n  align-items: center;\n  gap: 10px;\n}\n\n.sa-bubble-dir {\n  width: 32px;\n  height: 32px;\n  border-radius: 8px;\n  display: flex;\n  align-items: center;\n  justify-content: center;\n  flex-shrink: 0;\n}\n\n.in-bg {\n  background: #ecfdf5;\n  color: #059669;\n}\n\n.out-bg {\n  background: #ede9fe;\n  color: #7c3aed;\n}\n\n.sa-col-title h3 {\n  margin: 0;\n  font-size: 14px;\n  font-weight: 800;\n  letter-spacing: 0.04em;\n}\n\n.card-in .sa-col-title h3 {\n  color: #047857;\n}\n\n.card-out .sa-col-title h3 {\n  color: #6d28d9;\n}\n\n.sa-col-title p {\n  margin: 1px 0 0;\n  font-size: 11px;\n  color: #64748b;\n}\n\n.sa-counter-badge {\n  font-size: 11px;\n  font-weight: 700;\n  padding: 2px 8px;\n  border-radius: 999px;\n}\n\n.in-counter {\n  background: #ecfdf5;\n  color: #047857;\n  border: 1px solid #a7f3d0;\n}\n\n.out-counter {\n  background: #ede9fe;\n  color: #6d28d9;\n  border: 1px solid #ddd6fe;\n}\n\n.sa-dot-in {\n  width: 6px;\n  height: 6px;\n  border-radius: 50%;\n  background: #10b981;\n  display: inline-block;\n}\n\n.sa-dot-out {\n  width: 6px;\n  height: 6px;\n  border-radius: 50%;\n  background: #8b5cf6;\n  display: inline-block;\n}\n\n/* Sections & Tables */\n.sa-content-box {\n  background: #ffffff;\n  border: 1px solid #e2e8f0;\n  border-radius: 12px;\n  padding: 18px 20px;\n  margin-bottom: 20px;\n  box-shadow: 0 1px 3px rgba(0,0,0,0.03);\n}\n\n.sa-box-header {\n  display: flex;\n  justify-content: space-between;\n  align-items: center;\n  margin-bottom: 14px;\n  flex-wrap: wrap;\n  gap: 10px;\n}\n\n.sa-box-title {\n  display: flex;\n  align-items: center;\n  gap: 12px;\n}\n\n.sa-box-title h2 {\n  margin: 0;\n  font-size: 16px;\n  font-weight: 700;\n  color: #0f172a;\n}\n\n.sa-box-title p {\n  margin: 2px 0 0;\n  font-size: 12px;\n  color: #64748b;\n}\n\n.sa-pill-counter {\n  font-size: 12px;\n  color: #2563eb;\n  background: #eff6ff;\n  border: 1px solid #bfdbfe;\n  padding: 3px 10px;\n  border-radius: 999px;\n  font-weight: 700;\n}\n\n/* Tables */\n.sa-table-wrapper {\n  overflow-x: auto;\n  border: 1px solid #f1f5f9;\n  border-radius: 10px;\n}\n\n.sa-data-table {\n  width: 100%;\n  border-collapse: collapse;\n  font-size: 13px;\n  text-align: left;\n}\n\n.sa-data-table th {\n  background: #f8fafc;\n  color: #64748b;\n  font-size: 11px;\n  font-weight: 700;\n  letter-spacing: 0.05em;\n  padding: 10px 14px;\n  border-bottom: 1px solid #e2e8f0;\n  white-space: nowrap;\n}\n\n.sa-data-table td {\n  padding: 11px 14px;\n  border-bottom: 1px solid #f1f5f9;\n  vertical-align: middle;\n}\n\n.sa-data-table tr:last-child td {\n  border-bottom: none;\n}\n\n.sa-data-table tbody tr:hover {\n  background: #f8fafc;\n}\n\n.sa-time-chip {\n  font-family: monospace;\n  font-size: 12px;\n  color: #475569;\n  background: #f1f5f9;\n  padding: 3px 8px;\n  border-radius: 6px;\n  white-space: nowrap;\n}\n\n.sa-user-pill {\n  display: inline-flex;\n  align-items: center;\n  gap: 6px;\n  font-weight: 600;\n  color: #0f172a;\n}\n\n.sa-user-dot {\n  width: 6px;\n  height: 6px;\n  border-radius: 50%;\n  background: #2563eb;\n}\n\n.sa-source-tag {\n  display: inline-block;\n  padding: 2px 8px;\n  border-radius: 999px;\n  font-size: 11px;\n  font-weight: 700;\n}\n\n.src-face {\n  background: #eff6ff;\n  color: #1d4ed8;\n  border: 1px solid #bfdbfe;\n}\n\n.src-fingerprint {\n  background: #f0fdfa;\n  color: #0f766e;\n  border: 1px solid #99f6e4;\n}\n\n.src-rfid {\n  background: #fffbeb;\n  color: #b45309;\n  border: 1px solid #fde68a;\n}\n\n.sa-action-tag {\n  display: inline-block;\n  padding: 2px 8px;\n  border-radius: 6px;\n  font-size: 11px;\n  font-weight: 700;\n}\n\n.act-check_in {\n  background: #ecfdf5;\n  color: #047857;\n  border: 1px solid #a7f3d0;\n}\n\n.act-check_out {\n  background: #ede9fe;\n  color: #6d28d9;\n  border: 1px solid #ddd6fe;\n}\n\n/* Door Access Table Details */\n.sa-emp-cell .sa-emp-name {\n  font-weight: 600;\n  color: #0f172a;\n}\n\n.sa-emp-cell .sa-emp-code {\n  font-size: 11px;\n  color: #64748b;\n  font-family: monospace;\n}\n\n.sa-res-pill {\n  display: inline-flex;\n  align-items: center;\n  gap: 5px;\n  padding: 3px 10px;\n  border-radius: 999px;\n  font-size: 11px;\n  font-weight: 700;\n  white-space: nowrap;\n}\n\n.sa-res-icon {\n  font-weight: 800;\n}\n\n.res-granted {\n  background: #ecfdf5;\n  color: #047857;\n  border: 1px solid #a7f3d0;\n}\n\n.res-denied {\n  background: #fef2f2;\n  color: #b91c1c;\n  border: 1px solid #fecaca;\n}\n\n.sa-reason-badge {\n  font-size: 12px;\n  color: #475569;\n}\n\n/* Warnings and Empty states */\n.sa-alert-warn {\n  display: flex;\n  align-items: flex-start;\n  gap: 12px;\n  background: #fffbeb;\n  border-left: 4px solid #f59e0b;\n  border-radius: 8px;\n  padding: 12px 14px;\n  margin-bottom: 14px;\n  color: #92400e;\n  font-size: 13px;\n}\n\n.sa-warn-icon {\n  font-size: 16px;\n  flex-shrink: 0;\n}\n\n.sa-warn-text strong {\n  color: #78350f;\n}\n\n.sa-table-empty {\n  text-align: center;\n  padding: 28px 16px;\n  color: #64748b;\n}\n\n.sa-empty-icon-wrap {\n  font-size: 26px;\n  margin-bottom: 6px;\n}\n\n.sa-empty-heading {\n  font-size: 14px;\n  font-weight: 700;\n  color: #334155;\n  margin-bottom: 4px;\n}\n\n.sa-empty-sub {\n  font-size: 12px;\n  color: #94a3b8;\n}\n</style>",
+    "storeOutMessages": true,
+    "passthru": true,
+    "resendOnRefresh": true,
+    "templateScope": "local",
+    "className": "",
+    "x": 1080,
+    "y": 200,
+    "wires": [
+      []
+    ]
+  },
+  {
+    "id": "sa-enrollment",
+    "type": "ui-template",
+    "z": "sa-flow",
+    "group": "sa-enroll-group",
+    "page": "",
+    "ui": "",
+    "name": "Face enrollment",
+    "order": 2,
+    "width": 12,
+    "height": 0,
+    "head": "",
+    "format": "<template>\n  <div class=\"sa-enroll-container\">\n    <!-- Header -->\n    <div class=\"sa-enroll-header\">\n      <div class=\"sa-enroll-icon-box\">\n        <svg width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\">\n          <path d=\"M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2\"/>\n          <circle cx=\"12\" cy=\"7\" r=\"4\"/>\n          <line x1=\"19\" y1=\"8\" x2=\"19\" y2=\"14\"/>\n          <line x1=\"22\" y1=\"11\" x2=\"16\" y2=\"11\"/>\n        </svg>\n      </div>\n      <div>\n        <div class=\"sa-pill-badge\">OPERATOR CONSOLE</div>\n        <h2 class=\"sa-enroll-title\">Đăng ký Dữ liệu Khuôn mặt</h2>\n        <p class=\"sa-enroll-subtitle\">\n          Thu thập 3–5 ảnh JPEG rõ nét để trích xuất vector embedding 128D qua OpenCV SFace.\n        </p>\n      </div>\n    </div>\n\n    <!-- Tip Guide Card -->\n    <div class=\"sa-guide-card\">\n      <div class=\"sa-guide-title\">\n        <span>💡</span> Hướng dẫn chọn ảnh tiêu chuẩn:\n      </div>\n      <div class=\"sa-guide-grid\">\n        <div class=\"sa-guide-item\">\n          <span class=\"sa-guide-check\">✓</span>\n          <span>Chọn đúng 3 đến 5 ảnh định dạng .JPG hoặc .JPEG</span>\n        </div>\n        <div class=\"sa-guide-item\">\n          <span class=\"sa-guide-check\">✓</span>\n          <span>Khuôn mặt chụp thẳng hoặc nghiêng nhẹ, đủ ánh sáng</span>\n        </div>\n        <div class=\"sa-guide-item\">\n          <span class=\"sa-guide-check\">✓</span>\n          <span>Không đeo kính râm, khẩu trang hoặc che khuất khuôn mặt</span>\n        </div>\n        <div class=\"sa-guide-item\">\n          <span class=\"sa-guide-check\">✓</span>\n          <span>Hệ thống tự động loại bỏ ảnh mờ hoặc không phát hiện mặt</span>\n        </div>\n      </div>\n    </div>\n\n    <!-- Main Form Area -->\n    <div class=\"sa-form-body\">\n      <!-- Employee Selection Group -->\n      <div class=\"sa-form-row\">\n        <div class=\"sa-form-group sa-col-select\">\n          <label class=\"sa-field-label\">\n            <span>Chọn nhân viên từ hệ thống</span>\n            <span class=\"sa-req\">*</span>\n          </label>\n          <div class=\"sa-input-wrapper\">\n            <select v-model=\"employeeId\" class=\"sa-select\">\n              <option value=\"\">-- Chọn nhân viên trong danh sách --</option>\n              <option v-for=\"person in employees\" :key=\"person.id\" :value=\"String(person.id)\">\n                {{ person.employee_code }} — {{ person.full_name }} (ID: {{ person.id }})\n              </option>\n            </select>\n          </div>\n        </div>\n\n        <div class=\"sa-form-group sa-col-id\">\n          <label class=\"sa-field-label\">\n            <span>Hoặc nhập Employee ID</span>\n          </label>\n          <div class=\"sa-input-wrapper\">\n            <input \n              v-model=\"employeeId\" \n              type=\"number\" \n              min=\"1\" \n              placeholder=\"VD: 9\" \n              class=\"sa-input\"\n            />\n          </div>\n        </div>\n      </div>\n\n      <!-- Selected Employee Banner (if selected) -->\n      <div class=\"sa-selected-banner\" v-if=\"selectedEmployeeInfo\">\n        <span class=\"sa-selected-icon\">👤</span>\n        <div class=\"sa-selected-text\">\n          Đang chọn: <strong>{{ selectedEmployeeInfo.full_name }}</strong> \n          <span class=\"sa-code-tag\">{{ selectedEmployeeInfo.employee_code }}</span> \n          (ID: {{ selectedEmployeeInfo.id }})\n        </div>\n      </div>\n\n      <!-- File Dropzone -->\n      <div class=\"sa-form-group\">\n        <label class=\"sa-field-label\">\n          <span>Tải lên 3 – 5 ảnh khuôn mặt</span>\n          <span class=\"sa-req\">*</span>\n        </label>\n\n        <div class=\"sa-dropzone\" @click=\"triggerFileInput\">\n          <input \n            ref=\"fileInput\" \n            type=\"file\" \n            accept=\"image/jpeg,.jpg,.jpeg\" \n            multiple \n            class=\"sa-file-hidden\" \n            @change=\"onFiles\"\n          />\n          <div class=\"sa-dropzone-content\">\n            <div class=\"sa-upload-icon\">\n              <svg width=\"38\" height=\"38\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\">\n                <rect x=\"3\" y=\"3\" width=\"18\" height=\"18\" rx=\"2\" ry=\"2\"/>\n                <circle cx=\"8.5\" cy=\"8.5\" r=\"1.5\"/>\n                <polyline points=\"21 15 16 10 5 21\"/>\n              </svg>\n            </div>\n            <div class=\"sa-upload-text\">\n              <strong>Nhấn để chọn ảnh</strong> hoặc kéo thả file JPEG vào đây\n            </div>\n            <div class=\"sa-upload-hint\">Chấp nhận định dạng .jpg, .jpeg (từ 3 đến 5 ảnh)</div>\n          </div>\n        </div>\n\n        <!-- File counter & validation indicator -->\n        <div class=\"sa-file-meta\">\n          <div class=\"sa-count-indicator\" :class=\"filesValid ? 'text-valid' : 'text-pending'\">\n            <span class=\"sa-dot-status\"></span>\n            <span>Đã chọn: <strong>{{ files.length }}</strong> / 5 ảnh</span>\n            <span class=\"sa-rule-hint\" v-if=\"files.length < 3\">(Yêu cầu tối thiểu 3 ảnh)</span>\n            <span class=\"sa-rule-hint-success\" v-else-if=\"files.length >= 3 && files.length <= 5\">(✓ Đủ điều kiện đăng ký)</span>\n          </div>\n          <button v-if=\"files.length\" type=\"button\" class=\"sa-btn-clear\" @click=\"clearFiles\">Xóa tất cả ảnh</button>\n        </div>\n\n        <!-- Thumbnails Preview Grid -->\n        <div class=\"sa-preview-grid\" v-if=\"previewUrls.length\">\n          <div v-for=\"(url, idx) in previewUrls\" :key=\"idx\" class=\"sa-preview-item\">\n            <img :src=\"url\" :alt=\"'Ảnh ' + (idx + 1)\" class=\"sa-preview-thumb\" />\n            <div class=\"sa-preview-overlay\">\n              <span class=\"sa-preview-badge\">#{{ idx + 1 }}</span>\n              <button type=\"button\" class=\"sa-preview-del\" @click.stop=\"removeFile(idx)\" title=\"Xóa ảnh này\">✕</button>\n            </div>\n          </div>\n        </div>\n      </div>\n\n      <!-- Submit Action Button -->\n      <div class=\"sa-actions\">\n        <button \n          class=\"sa-btn-submit\" \n          :disabled=\"busy || !employeeId || files.length < 3 || files.length > 5\" \n          @click=\"enroll\"\n        >\n          <span v-if=\"busy\" class=\"sa-spinner\"></span>\n          <span>{{ busy ? 'Đang gửi dữ liệu và trích xuất vector...' : 'Bắt đầu Đăng ký Khuôn mặt' }}</span>\n        </button>\n      </div>\n\n      <!-- Result Feedback Alert -->\n      <div v-if=\"message\" class=\"sa-result-alert\" :class=\"ok ? 'alert-success' : 'alert-error'\">\n        <div class=\"sa-alert-head\">\n          <span class=\"sa-alert-icon-big\">{{ ok ? '✅' : '❌' }}</span>\n          <div class=\"sa-alert-msg-wrap\">\n            <strong>{{ ok ? 'Đăng ký thành công!' : 'Đăng ký không thành công' }}</strong>\n            <p>{{ message }}</p>\n          </div>\n        </div>\n      </div>\n    </div>\n  </div>\n</template>\n<script>\nexport default {\n  data() {\n    return {\n      employees: [],\n      employeeId: '',\n      files: [],\n      previewUrls: [],\n      busy: false,\n      message: '',\n      ok: false\n    };\n  },\n  computed: {\n    filesValid() {\n      return this.files.length >= 3 && this.files.length <= 5;\n    },\n    selectedEmployeeInfo() {\n      if (!this.employeeId) return null;\n      return this.employees.find(e => String(e.id) === String(this.employeeId)) || null;\n    }\n  },\n  mounted() {\n    this.loadEmployees();\n  },\n  methods: {\n    async loadEmployees() {\n      try {\n        const response = await fetch('http://127.0.0.1:8000/api/v1/employees?page=1&page_size=100&active=true');\n        const envelope = await response.json();\n        if (envelope && envelope.success) {\n          this.employees = envelope.data.items || [];\n        }\n      } catch (error) {\n        this.message = 'Không tải được danh sách nhân viên từ backend';\n      }\n    },\n    triggerFileInput() {\n      if (this.$refs.fileInput) {\n        this.$refs.fileInput.click();\n      }\n    },\n    onFiles(event) {\n      const selected = Array.from(event.target.files || []).filter(file =>\n        file.type === 'image/jpeg' || /\\.jpe?g$/i.test(file.name)\n      ).slice(0, 5);\n      \n      this.setFiles(selected);\n      this.message = '';\n    },\n    setFiles(fileList) {\n      this.clearPreviews();\n      this.files = fileList;\n      this.previewUrls = this.files.map(file => URL.createObjectURL(file));\n    },\n    removeFile(index) {\n      const updated = [...this.files];\n      updated.splice(index, 1);\n      this.setFiles(updated);\n    },\n    clearFiles() {\n      this.clearPreviews();\n      this.files = [];\n      if (this.$refs.fileInput) {\n        this.$refs.fileInput.value = '';\n      }\n    },\n    clearPreviews() {\n      this.previewUrls.forEach(url => URL.revokeObjectURL(url));\n      this.previewUrls = [];\n    },\n    async enroll() {\n      this.busy = true;\n      this.message = '';\n      this.ok = false;\n      try {\n        const form = new FormData();\n        form.append('employee_id', this.employeeId);\n        this.files.forEach(file => form.append('files', file, file.name));\n        const response = await fetch('http://127.0.0.1:8000/api/v1/faces/enroll', {\n          method: 'POST',\n          body: form\n        });\n        const envelope = await response.json();\n        if (!response.ok || !envelope.success) {\n          throw new Error(envelope.error ? envelope.error.message : 'Đăng ký thất bại');\n        }\n        this.ok = true;\n        this.message = 'Đăng ký thành công ' + envelope.data.accepted_images + ' ảnh cho nhân viên #' + envelope.data.employee_id;\n        this.clearFiles();\n      } catch (error) {\n        this.message = error.message || 'Không thể đăng ký khuôn mặt';\n      } finally {\n        this.busy = false;\n      }\n    }\n  }\n};\n</script>\n<style>\n/* Đảm bảo khung tràn hết màn hình, không bị kẹt 1/2 màn hình và không có thanh cuộn trong */\n#nrdb-ui-group-sa-enroll-group,\n#nrdb-ui-group-sa-enroll-group > .v-card,\n.nrdb-ui-group:has(.sa-enroll-container),\n.nrdb-ui-group:has(.sa-enroll-container) > .v-card {\n  min-height: calc(100vh - 100px) !important;\n  height: auto !important;\n  width: 100% !important;\n  display: flex !important;\n  flex-direction: column !important;\n  flex: 1 1 auto !important;\n  background: #ffffff !important;\n  border-radius: 16px !important;\n  box-shadow: 0 4px 20px -2px rgba(0,0,0,0.05) !important;\n}\n\n.nrdb-ui-group:has(.sa-enroll-container) .nrdb-layout-group--grid {\n  height: 100% !important;\n  display: flex !important;\n  flex-direction: column !important;\n  flex: 1 1 auto !important;\n  grid-template-rows: auto !important;\n  grid-auto-rows: auto !important;\n}\n\n.nrdb-ui-widget.nrdb-ui-template:has(.sa-enroll-container) {\n  overflow: visible !important;\n  height: auto !important;\n  max-height: none !important;\n  flex: 1 1 auto !important;\n  display: flex !important;\n  flex-direction: column !important;\n}\n\n.sa-enroll-container {\n  font-family: -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, sans-serif;\n  color: #1e293b;\n  width: 100%;\n  display: flex;\n  flex-direction: column;\n  flex: 1 1 auto;\n  box-sizing: border-box;\n  padding: 8px 6px 20px;\n}\n\n.sa-enroll-header {\n  display: flex;\n  align-items: center;\n  gap: 14px;\n  background: #f8fafc;\n  border: 1px solid #e2e8f0;\n  border-radius: 12px;\n  padding: 16px 20px;\n  margin-bottom: 16px;\n}\n\n.sa-enroll-icon-box {\n  width: 44px;\n  height: 44px;\n  border-radius: 12px;\n  background: linear-gradient(135deg, #0ea5e9, #0284c7);\n  color: #ffffff;\n  display: flex;\n  align-items: center;\n  justify-content: center;\n  flex-shrink: 0;\n  box-shadow: 0 4px 10px rgba(14,165,233,0.22);\n}\n\n.sa-pill-badge {\n  font-size: 11px;\n  font-weight: 700;\n  letter-spacing: 0.08em;\n  color: #0284c7;\n  background: #f0f9ff;\n  border: 1px solid #bae6fd;\n  display: inline-block;\n  padding: 2px 8px;\n  border-radius: 999px;\n  margin-bottom: 4px;\n}\n\n.sa-enroll-title {\n  margin: 0;\n  font-size: 20px;\n  font-weight: 700;\n  color: #0f172a;\n}\n\n.sa-enroll-subtitle {\n  margin: 4px 0 0;\n  font-size: 13px;\n  color: #64748b;\n}\n\n/* Guide Card */\n.sa-guide-card {\n  background: #f8fafc;\n  border: 1px solid #e2e8f0;\n  border-radius: 12px;\n  padding: 14px 18px;\n  margin-bottom: 18px;\n}\n\n.sa-guide-title {\n  font-size: 13px;\n  font-weight: 700;\n  color: #334155;\n  margin-bottom: 8px;\n  display: flex;\n  align-items: center;\n  gap: 6px;\n}\n\n.sa-guide-grid {\n  display: grid;\n  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));\n  gap: 8px 16px;\n}\n\n.sa-guide-item {\n  font-size: 12px;\n  color: #475569;\n  display: flex;\n  align-items: center;\n  gap: 8px;\n}\n\n.sa-guide-check {\n  color: #10b981;\n  font-weight: 800;\n}\n\n/* Form Area */\n.sa-form-body {\n  display: flex;\n  flex-direction: column;\n  flex: 1 1 auto;\n}\n\n.sa-form-row {\n  display: flex;\n  gap: 16px;\n  flex-wrap: wrap;\n  margin-bottom: 16px;\n}\n\n.sa-col-select {\n  flex: 2;\n  min-width: 240px;\n}\n\n.sa-col-id {\n  flex: 1;\n  min-width: 140px;\n}\n\n.sa-form-group {\n  margin-bottom: 16px;\n}\n\n.sa-field-label {\n  display: block;\n  font-size: 13px;\n  font-weight: 600;\n  color: #334155;\n  margin-bottom: 7px;\n}\n\n.sa-req {\n  color: #ef4444;\n  margin-left: 3px;\n}\n\n.sa-input-wrapper {\n  position: relative;\n}\n\n.sa-select, .sa-input {\n  width: 100%;\n  padding: 11px 14px;\n  border: 1px solid #cbd5e1;\n  border-radius: 9px;\n  background: #ffffff;\n  font-size: 14px;\n  color: #1e293b;\n  outline: none;\n  box-sizing: border-box;\n  transition: border-color 0.15s ease, box-shadow 0.15s ease;\n}\n\n.sa-select:focus, .sa-input:focus {\n  border-color: #0284c7;\n  box-shadow: 0 0 0 3px rgba(14,165,233,0.15);\n}\n\n/* Selected employee banner */\n.sa-selected-banner {\n  background: #f0fdf4;\n  border: 1px solid #bbf7d0;\n  border-radius: 8px;\n  padding: 10px 14px;\n  margin-bottom: 16px;\n  display: flex;\n  align-items: center;\n  gap: 10px;\n  font-size: 13px;\n  color: #166534;\n}\n\n.sa-code-tag {\n  background: #dcfce7;\n  border: 1px solid #86efac;\n  padding: 1px 6px;\n  border-radius: 4px;\n  font-family: monospace;\n  font-weight: 700;\n}\n\n/* Dropzone */\n.sa-file-hidden {\n  display: none;\n}\n\n.sa-dropzone {\n  border: 2px dashed #cbd5e1;\n  border-radius: 12px;\n  padding: 28px 16px;\n  text-align: center;\n  background: #f8fafc;\n  cursor: pointer;\n  transition: all 0.2s ease;\n}\n\n.sa-dropzone:hover {\n  border-color: #0284c7;\n  background: #f0f9ff;\n}\n\n.sa-upload-icon {\n  color: #0284c7;\n  margin-bottom: 8px;\n}\n\n.sa-upload-text {\n  font-size: 14px;\n  color: #334155;\n}\n\n.sa-upload-text strong {\n  color: #0284c7;\n}\n\n.sa-upload-hint {\n  font-size: 12px;\n  color: #94a3b8;\n  margin-top: 4px;\n}\n\n/* File metadata & indicators */\n.sa-file-meta {\n  display: flex;\n  justify-content: space-between;\n  align-items: center;\n  margin-top: 10px;\n  font-size: 12px;\n}\n\n.sa-count-indicator {\n  display: flex;\n  align-items: center;\n  gap: 6px;\n}\n\n.sa-dot-status {\n  width: 7px;\n  height: 7px;\n  border-radius: 50%;\n}\n\n.text-pending {\n  color: #d97706;\n}\n\n.text-pending .sa-dot-status {\n  background: #f59e0b;\n}\n\n.text-valid {\n  color: #059669;\n}\n\n.text-valid .sa-dot-status {\n  background: #10b981;\n}\n\n.sa-rule-hint {\n  color: #94a3b8;\n  font-style: italic;\n}\n\n.sa-rule-hint-success {\n  color: #059669;\n  font-weight: 600;\n}\n\n.sa-btn-clear {\n  background: none;\n  border: none;\n  color: #ef4444;\n  font-size: 12px;\n  cursor: pointer;\n  text-decoration: underline;\n  padding: 0;\n}\n\n/* Thumbnails Grid */\n.sa-preview-grid {\n  display: grid;\n  grid-template-columns: repeat(auto-fill, minmax(90px, 1fr));\n  gap: 12px;\n  margin-top: 14px;\n}\n\n.sa-preview-item {\n  position: relative;\n  width: 100%;\n  aspect-ratio: 1;\n  border-radius: 10px;\n  overflow: hidden;\n  border: 1px solid #cbd5e1;\n  box-shadow: 0 1px 3px rgba(0,0,0,0.06);\n}\n\n.sa-preview-thumb {\n  width: 100%;\n  height: 100%;\n  object-fit: cover;\n  display: block;\n}\n\n.sa-preview-overlay {\n  position: absolute;\n  top: 0;\n  left: 0;\n  right: 0;\n  padding: 4px 6px;\n  display: flex;\n  justify-content: space-between;\n  align-items: center;\n  background: linear-gradient(180deg, rgba(0,0,0,0.5) 0%, transparent 100%);\n}\n\n.sa-preview-badge {\n  background: rgba(0,0,0,0.6);\n  color: #ffffff;\n  font-size: 10px;\n  font-weight: 700;\n  padding: 1px 5px;\n  border-radius: 4px;\n}\n\n.sa-preview-del {\n  background: rgba(239,68,68,0.9);\n  color: #ffffff;\n  border: none;\n  border-radius: 50%;\n  width: 18px;\n  height: 18px;\n  font-size: 10px;\n  cursor: pointer;\n  display: flex;\n  align-items: center;\n  justify-content: center;\n  line-height: 1;\n}\n\n/* Submit Button */\n.sa-actions {\n  margin-top: 20px;\n  margin-bottom: 8px;\n}\n\n.sa-btn-submit {\n  width: 100%;\n  padding: 14px 20px;\n  background: linear-gradient(135deg, #0284c7, #0369a1);\n  color: #ffffff;\n  font-size: 16px;\n  font-weight: 700;\n  border: none;\n  border-radius: 10px;\n  cursor: pointer;\n  display: flex;\n  align-items: center;\n  justify-content: center;\n  gap: 10px;\n  box-shadow: 0 4px 14px rgba(2,132,199,0.25);\n  transition: all 0.2s ease;\n}\n\n.sa-btn-submit:hover:not(:disabled) {\n  background: linear-gradient(135deg, #0369a1, #075985);\n  box-shadow: 0 6px 18px rgba(2,132,199,0.38);\n  transform: translateY(-1px);\n}\n\n.sa-btn-submit:disabled {\n  opacity: 0.5;\n  cursor: not-allowed;\n  box-shadow: none;\n  transform: none;\n}\n\n.sa-spinner {\n  width: 16px;\n  height: 16px;\n  border: 2px solid rgba(255,255,255,0.4);\n  border-top-color: #ffffff;\n  border-radius: 50%;\n  animation: sa-spin 0.8s linear infinite;\n}\n\n@keyframes sa-spin {\n  to { transform: rotate(360deg); }\n}\n\n/* Alert */\n.sa-result-alert {\n  margin-top: 16px;\n  padding: 14px 18px;\n  border-radius: 10px;\n}\n\n.alert-success {\n  background: #f0fdf4;\n  border: 1px solid #86efac;\n  color: #166534;\n}\n\n.alert-error {\n  background: #fef2f2;\n  border: 1px solid #fca5a5;\n  color: #991b1b;\n}\n\n.sa-alert-head {\n  display: flex;\n  align-items: flex-start;\n  gap: 12px;\n}\n\n.sa-alert-icon-big {\n  font-size: 20px;\n  flex-shrink: 0;\n}\n\n.sa-alert-msg-wrap strong {\n  display: block;\n  font-size: 14px;\n  margin-bottom: 2px;\n}\n\n.sa-alert-msg-wrap p {\n  margin: 0;\n  font-size: 13px;\n}\n</style>",
+    "storeOutMessages": false,
+    "passthru": false,
+    "resendOnRefresh": true,
+    "templateScope": "local",
+    "className": "",
+    "x": 1080,
+    "y": 360,
+    "wires": [
+      []
+    ]
+  }
+]

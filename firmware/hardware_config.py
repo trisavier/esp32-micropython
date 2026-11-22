@@ -2,7 +2,6 @@
 
 This module contains constants only and performs no hardware initialization.
 """
-
 # OV5640 camera
 CAMERA_SIOD_PIN = 4
 CAMERA_SIOC_PIN = 5
@@ -31,22 +30,41 @@ CAMERA_DATA_PINS = (
 CAMERA_PWDN_PIN = -1
 CAMERA_RESET_PIN = -1
 
-# LCD1602 I2C
-LCD1602_SDA_PIN = 1
-LCD1602_SCL_PIN = 21
+# 2.8-inch ILI9341 TFT (landscape 320x240).
+#
+# Touch and the TFT microSD socket are intentionally not connected.
+TFT_SPI_ID = 1
+TFT_SCK_PIN = 42
+TFT_MOSI_PIN = 41
+# The display is write-only. Reuse the former MISO wire for a deterministic
+# hardware reset so the controller cannot fall back to portrait addressing.
+TFT_MISO_PIN = None
+TFT_CS_PIN = 21
+TFT_DC_PIN = 1
+TFT_RESET_PIN = 40
+TFT_BACKLIGHT_PIN = None
+# 20 MHz reduces a full 320x240 RGB565 transfer from about 1.23 seconds to a
+# theoretical 61 ms. The ILI9341 and the current short SPI wiring support it.
+TFT_SPI_BAUDRATE = 20_000_000
 
 # AS608 UART pins from the ESP32 perspective
+AS608_UART_ID = 1
+AS608_BAUDRATE = 57600
 AS608_ESP_RX_PIN = 14
 AS608_ESP_TX_PIN = 38
 
-# RC522 SPI; RST is pulled up to 3.3 V and reset is performed in software
-RC522_SCK_PIN = 42
-RC522_MOSI_PIN = 41
-RC522_MISO_PIN = 40
-RC522_CS_SDA_PIN = 39
-RC522_RST_PIN = None
+# Indicators. These are two ordinary active-high LEDs, not a WS2812.
+# Each LED must use its own 220-330 ohm series resistor to GND.
+GREEN_LED_PIN = 47
+RED_LED_PIN = 48
+LED_ACTIVE_HIGH = True
 
-# Actuators and indicators
-SERVO_PWM_PIN = 47
-ACTIVE_BUZZER_PIN = 2
-WS2812_PIN = 48
+# Momentary button: GPIO39 -> button -> GND. Internal pull-up makes it active-low.
+FACE_SCAN_BUTTON_PIN = 39
+
+# Second momentary button: GPIO2 -> button -> GND. GPIO2 is no longer a buzzer.
+CAMERA_RESET_BUTTON_PIN = 2
+
+# Door actuator is intentionally unassigned until a relay/lock module and a
+# verified safe GPIO are physically connected. Never drive a lock from a GPIO.
+DOOR_RELAY_PIN = None

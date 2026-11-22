@@ -1,9 +1,12 @@
 # REST API Contract — v1
 
-> Trạng thái Giai đoạn 6: đã triển khai health, CRUD employees,
-> AttendanceService, attendance history và ba endpoint Face AI. Face AI đang chờ
-> xác nhận bằng khuôn mặt người dùng thật; access, devices và door command vẫn là
-> contract cho các giai đoạn sau.
+> Trạng thái hiện tại: face dùng cho attendance, fingerprint dùng cho access qua
+> MQTT, còn RC522 được tạm hoãn. REST chỉ có route bind fingerprint credential;
+> quyết định mở cửa không được expose thành REST command từ xa.
+
+> Quyết định đổi persistence sang Google Sheets + Apps Script không thay REST
+> API công khai. `employee_id` vẫn là số nguyên dương để firmware, UI và client
+> hiện tại không phải đổi; repository adapter chịu trách nhiệm ánh xạ storage.
 
 ## 1. Quy ước chung
 
@@ -57,9 +60,6 @@ Response lỗi:
 | `FACE_MODEL_UNAVAILABLE` | 503 | Model ONNX chưa tải hoặc OpenCV không thể nạp model. |
 | `DUPLICATE_ATTENDANCE` | 409 | Cùng nhân viên đã chấm công trong 30 giây. |
 | `ATTENDANCE_ALREADY_COMPLETED` | 409 | Đã có CHECK_IN và CHECK_OUT trong ngày. |
-| `RFID_NOT_FOUND` | 404 | UID chưa đăng ký. |
-| `RFID_INACTIVE` | 409 | Thẻ đã bị vô hiệu hóa. |
-| `DOOR_COMMAND_REJECTED` | 409 | Không thể phát lệnh cửa an toàn. |
 | `INTERNAL_ERROR` | 500 | Lỗi server không công bố chi tiết nội bộ. |
 
 ## 3. Health
@@ -82,6 +82,25 @@ Response lỗi:
   "error": null
 }
 ```
+
+### Proxy căn chỉnh camera cục bộ
+
+Ba endpoint dưới đây chỉ phục vụ trang `/camera-preview`, không phải API công
+khai cho Internet:
+
+| Method | Path | Kết quả |
+| --- | --- | --- |
+| `GET` | `/api/v1/camera/device-health?device_host=<PRIVATE_IPV4>` | JSON health của ESP32. |
+| `GET` | `/api/v1/camera/snapshot?device_host=<PRIVATE_IPV4>` | Một JPEG mới, `Cache-Control: no-store`. |
+| `POST` | `/api/v1/camera/preview-start?device_host=<PRIVATE_IPV4>` | Bật phiên QVGA và Wi-Fi low-latency có giới hạn. |
+| `POST` | `/api/v1/camera/preview-stop?device_host=<PRIVATE_IPV4>` | Deinit camera và trả Wi-Fi về balanced. |
+| `POST` | `/api/v1/camera/recognize?device_host=<PRIVATE_IPV4>` | Yêu cầu ESP32 chụp một frame và gửi tới Face AI. |
+
+Proxy chỉ chấp nhận IPv4 private/loopback, dùng cổng thiết bị cấu hình cố định,
+chỉ cho phép năm path trên và giới hạn response 6 MiB. Snapshot được kiểm tra
+`image/jpeg`, header `FF D8`, footer `FF D9` và chỉ đi qua RAM.
+FastAPI và ESP32 có thể tái sử dụng HTTP/1.1 keep-alive cho nhiều snapshot,
+nhưng mỗi response vẫn chứa đúng một JPEG và không tạo video stream.
 
 ## 4. Employees
 
@@ -256,6 +275,8 @@ Response:
   tất cả bắt buộc.
 - **Success:** `200 OK`. Gửi lại cùng `event_id` trả cùng kết quả, không insert
   lần hai.
+- FastAPI giữ replay gần nhất trong cache bounded; `attendance.process` vẫn là
+  nguồn idempotency chính và kiểm tra device dưới `ScriptLock` sau khi match.
 - **Lỗi:** `422 VALIDATION_ERROR`, `404 DEVICE_NOT_FOUND`,
   `409 DEVICE_INACTIVE`, `422 NO_FACE`, `422 MULTIPLE_FACES`,
   `404 NOT_RECOGNIZED`, `422 LOW_CONFIDENCE`,
@@ -305,7 +326,38 @@ Response:
 }
 ```
 
-## 6. Attendance và access history
+## 6. Fingerprint credentials
+
+### `POST /api/v1/fingerprints/credentials`
+
+- **Mục đích:** bind một slot đã enroll trong AS608 với employee trên đúng
+  device; không upload ảnh hoặc template vân tay.
+- **Body:** `employee_id`, `device_id`, `finger_id` (`0..999`).
+- **Success:** `201 Created`; bind lại cùng employee/device/slot là idempotent.
+- **Lỗi:** `404 EMPLOYEE_NOT_FOUND`, `409 EMPLOYEE_INACTIVE`,
+  `404 DEVICE_NOT_FOUND`, `409 DEVICE_INACTIVE`,
+  `409 FINGERPRINT_SLOT_CONFLICT`, `503 STORAGE_UNAVAILABLE`.
+
+```json
+{
+  "success": true,
+  "data": {
+    "credential_id": "11111111-1111-4111-8111-111111111111",
+    "employee_id": 9,
+    "device_id": "esp32-s3-cam-01",
+    "finger_id": 7,
+    "active": true,
+    "created_at": "2026-11-15T08:00:00+07:00"
+  },
+  "error": null
+}
+```
+
+Fingerprint scan đi vào MQTT theo `MQTT_CONTRACT.md`, không có REST endpoint
+công khai nhận `employee_id` từ ESP32. FastAPI luôn resolve
+`(device_id, finger_id)` trước khi gọi AttendanceService.
+
+## 7. Attendance và access history
 
 ### `GET /api/v1/attendance`
 
@@ -345,12 +397,16 @@ Response:
 
 ### `GET /api/v1/access-events`
 
-- **Mục đích:** tra cứu mọi lần quét RFID, kể cả `DENIED`.
-- **Query:** `date_from`, `date_to`, `employee_id`, `device_id`, `result`
-  (`GRANTED|DENIED`), `page`, `page_size`; đều tùy chọn.
+- **Mục đích:** tra cứu lịch sử xác thực vân tay dùng cho dashboard.
+- **Query:** `date_from`, `date_to`, `employee_id`, `device_id`,
+  `access_result` (`GRANTED|DENIED`), `page`, `page_size`; đều tùy chọn.
 - **Body:** không có.
 - **Success:** `200 OK`.
-- **Lỗi:** `422 VALIDATION_ERROR`.
+- **Lỗi:** `422 VALIDATION_ERROR` hoặc `503 STORAGE_UNAVAILABLE`.
+
+Mỗi item có `employee=null` khi mẫu vân tay chưa được đăng ký; khi được nhận
+diện, object `employee` chứa `id`, `employee_code` và `full_name` để dashboard
+không phải gọi thêm API.
 
 ```json
 {
@@ -358,59 +414,25 @@ Response:
   "data": {
     "items": [
       {
-        "event_id": "45fc2ea1-d47a-4b88-af4b-5b93d15009c5",
-        "employee_id": null,
+        "event_id": "11111111-1111-4111-8111-111111111111",
+        "employee_id": 9,
+        "employee": {
+          "id": 9,
+          "employee_code": "NV009",
+          "full_name": "Tri"
+        },
         "device_id": "esp32-s3-cam-01",
-        "uid_normalized": "04A1B2C3",
-        "result": "DENIED",
-        "reason": "RFID_NOT_FOUND",
-        "event_time": "2026-11-06T08:10:00+07:00",
-        "command_id": null,
-        "execution_status": null
+        "finger_id": 7,
+        "access_result": "GRANTED",
+        "reason": "AUTHORIZED_FINGERPRINT",
+        "event_time": "2026-11-22T09:10:00+07:00",
+        "door_action": "UNLOCK",
+        "execution_status": "AUTHORIZED_PENDING_ACTUATOR"
       }
     ],
     "page": 1,
     "page_size": 20,
     "total": 1
-  },
-  "error": null
-}
-```
-
-## 7. Door command
-
-### `POST /api/v1/devices/{device_id}/door`
-
-- **Mục đích:** để Node-RED/operator yêu cầu mở cửa thông qua FastAPI.
-- **Path:** `device_id`.
-- **Body:** `reason` bắt buộc; `open_seconds` tùy chọn trong khoảng 3–5, mặc
-  định theo cấu hình server.
-- **Success:** `202 Accepted`; chỉ xác nhận command đã publish, chưa khẳng định
-  servo hoàn tất.
-- **Lỗi:** `422 VALIDATION_ERROR`, `404 DEVICE_NOT_FOUND`,
-  `409 DEVICE_INACTIVE`, `409 DOOR_COMMAND_REJECTED`.
-
-Request:
-
-```json
-{
-  "reason": "NODE_RED_MANUAL_OPEN",
-  "open_seconds": 4
-}
-```
-
-Response:
-
-```json
-{
-  "success": true,
-  "data": {
-    "command_id": "1f3a574e-e95d-4f74-82db-1ebc2a14675c",
-    "correlation_id": "50f93bb3-0df0-4ec9-8053-fbbb58913ba7",
-    "device_id": "esp32-s3-cam-01",
-    "status": "PUBLISHED",
-    "issued_at": "2026-11-06T08:12:00+07:00",
-    "expires_at": "2026-11-06T08:12:10+07:00"
   },
   "error": null
 }
@@ -423,7 +445,7 @@ Device representation:
 ```json
 {
   "device_id": "esp32-s3-cam-01",
-  "name": "Main Door Device",
+  "name": "Main Attendance Device",
   "active": true,
   "status": "ONLINE",
   "last_seen_at": "2026-11-06T08:12:05+07:00",
@@ -446,7 +468,7 @@ Device representation:
     "items": [
       {
         "device_id": "esp32-s3-cam-01",
-        "name": "Main Door Device",
+        "name": "Main Attendance Device",
         "active": true,
         "status": "ONLINE",
         "last_seen_at": "2026-11-06T08:12:05+07:00",
@@ -474,7 +496,7 @@ Device representation:
   "success": true,
   "data": {
     "device_id": "esp32-s3-cam-01",
-    "name": "Main Door Device",
+    "name": "Main Attendance Device",
     "active": true,
     "status": "ONLINE",
     "last_seen_at": "2026-11-06T08:12:05+07:00",
@@ -484,11 +506,39 @@ Device representation:
 }
 ```
 
+### `GET /api/v1/devices/{device_id}/mqtt-status`
+
+- **Mục đích:** đọc heartbeat MQTT mới nhất đang giữ trong FastAPI.
+- **Success:** `200 OK`; `status` tự chuyển thành `OFFLINE` và `stale=true`
+  nếu không có heartbeat mới trong hơn 45 giây.
+- **Lỗi:** `404 DEVICE_STATUS_UNKNOWN` nếu backend chưa từng nhận heartbeat.
+
+Response còn có `uptime_ms`, `heartbeat_age_seconds`, `last_seen_at` và
+`firmware_version`. Endpoint này phục vụ giám sát thời gian thực; sheet `Devices`
+vẫn là dữ liệu cấu hình thiết bị.
+
+### `POST /api/v1/devices/{device_id}/commands/capture-face`
+
+- **Mục đích:** yêu cầu thiết bị online chạy đúng một lượt camera attendance.
+- **Success:** `202 Accepted`, trạng thái ban đầu `PUBLISHED`.
+- **Lỗi:** `409 DEVICE_OFFLINE`, `503 MQTT_UNAVAILABLE`.
+
+### `POST /api/v1/devices/{device_id}/commands/enroll-fingerprint`
+
+- **Body:** `{ "finger_id": 2 }`.
+- **Mục đích:** enroll hai mẫu vào slot AS608; endpoint này không tự bind slot
+  với nhân viên. Sau khi `COMPLETED` vẫn phải dùng endpoint credential bind.
+- **Success:** `202 Accepted`, trạng thái ban đầu `PUBLISHED`.
+- **Lỗi:** `409 DEVICE_OFFLINE`, `422 VALIDATION_ERROR`, `503 MQTT_UNAVAILABLE`.
+
+### `GET /api/v1/devices/{device_id}/commands/{command_id}`
+
+- **Mục đích:** đọc trạng thái mới nhất `PUBLISHED`, `ACCEPTED`, `COMPLETED`,
+  `REJECTED` hoặc `FAILED`.
+- **Lỗi:** `404 COMMAND_NOT_FOUND`.
+
 ## 9. Ghi chú idempotency
 
 - `event_id` do nguồn tạo và phải unique toàn hệ thống. Nhận lại cùng ID trả kết
   quả đã lưu, không tạo row mới.
-- Door endpoint tạo `command_id` mới cho mỗi request hợp lệ. ESP32 không thực
-  thi lại command ID đã biết.
-- `202 Accepted` của door endpoint không đồng nghĩa cửa đã mở; trạng thái cuối
-  đến từ MQTT `COMPLETED` hoặc `FAILED`.
+- Không có endpoint RFID/access hoặc command mở cửa trong phạm vi hiện tại.

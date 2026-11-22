@@ -1,130 +1,138 @@
-# System Architecture — MVP
+# System Architecture — Google Sheets MVP
 
-## 1. Phạm vi và nguyên tắc
+## 1. Phạm vi và trạng thái migration
 
-Kiến trúc này dành cho một người triển khai MVP trong bốn tuần. Hệ thống là
-một ứng dụng FastAPI nguyên khối, không dùng microservice, Docker hoặc
-Kubernetes. MySQL là nguồn dữ liệu chính; FastAPI là nơi duy nhất đưa ra quyết
-định nghiệp vụ.
+Hệ thống vẫn là một ứng dụng FastAPI nguyên khối chạy trực tiếp trên Windows.
+Theo quyết định của nhóm ngày 2026-11-12, Google Sheets thay MySQL làm kho dữ
+liệu chính và Google Apps Script Web App làm cổng persistence.
 
-Tài liệu được thiết kế ở Giai đoạn 1. Đến Giai đoạn 6, schema MySQL, REST
-foundation, AttendanceService và Face AI YuNet/SFace đã được triển khai. Face AI
-đang chờ xác nhận bằng 3–5 người thật; Mosquitto, ngoại vi, Node-RED và Google
-Sheets vẫn chưa được triển khai.
+Face AI YuNet/SFace, REST API và giao diện `/face-test` tiếp tục chạy trong
+FastAPI. Employee/Attendance/FaceProfiles đã chuyển sang Apps Script và vượt
+kiểm thử lưu trữ thật trên Version 4. Mã MySQL cũ đã được loại khỏi working
+tree; lịch sử Git vẫn giữ bản rollback.
 
 ## 2. Thành phần và trách nhiệm
 
 | Thành phần | Trách nhiệm |
 | --- | --- |
-| ESP32-S3-CAM | Chụp một ảnh JPEG tại một thời điểm; đọc AS608 và RC522; điều khiển servo, LCD, RGB và buzzer; kết nối Wi-Fi/MQTT; thực thi lệnh cửa còn hạn; gửi heartbeat và response. |
-| FastAPI backend | Cung cấp REST API; xử lý face detection/embedding/matching; áp dụng toàn bộ quy tắc attendance và access; kiểm tra thiết bị/thẻ/nhân viên; ghi MySQL; publish command và response MQTT. |
-| MySQL | Nguồn dữ liệu chính cho nhân viên, credential, attendance, access, thiết bị và hàng đợi đồng bộ tùy chọn. Không tự chứa logic nghiệp vụ ngoài constraint bảo vệ dữ liệu. |
-| Mosquitto MQTT | Vận chuyển heartbeat, device event, backend command và response. Broker không quyết định nghiệp vụ. |
-| Node-RED Dashboard | Hiển thị trạng thái realtime từ MQTT và dữ liệu lịch sử từ FastAPI; CRUD nhân viên và yêu cầu mở cửa qua REST. Không truy cập MySQL trực tiếp. |
-| Google Sheets (tùy chọn) | Nhận bản sao báo cáo một chiều từ `sync_queue`; lỗi đồng bộ không rollback giao dịch MySQL. |
+| ESP32-S3-CAM | Nút GPIO39 yêu cầu một lần chụp JPEG; nút GPIO2 reset camera/UI; đọc AS608; điều khiển TFT ILI9341 và hai LED thường xanh/đỏ; gọi FastAPI và giao tiếp MQTT. Không gọi Apps Script trực tiếp. TFT/LED chỉ hiển thị kết quả. Relay cửa là tùy chọn fail-secure và hiện tắt. Không dùng servo hoặc buzzer. |
+| FastAPI | Giữ REST API công khai; chạy YuNet/SFace cho điểm danh; validate fingerprint access request; cache embedding active; gọi repository Apps Script với timeout hữu hạn. |
+| Apps Script Web App | Xác thực API token; route action JSON; dùng `LockService` cho read-check-write; kiểm tra uniqueness/idempotency; đọc và ghi các worksheet theo contract. Không chạy Face AI. |
+| Google Sheets | Kho dữ liệu chính cho employee, face embedding, credential, face attendance, fingerprint access và device. Sheet RFID vẫn chỉ là cấu trúc dự phòng. |
+| Google Drive | Tùy chọn lưu JPEG enrollment riêng tư. Mặc định tắt; không dùng link công khai. |
+| Mosquitto MQTT | Vận chuyển heartbeat, event, command và response; không quyết định nghiệp vụ. |
+| Node-RED / Web UI | Chỉ gọi REST FastAPI và subscribe MQTT. Không gọi Apps Script hoặc Sheets trực tiếp. |
 
 ## 3. Sơ đồ kiến trúc
 
 ```mermaid
 flowchart LR
-    ESP[ESP32-S3-CAM\nOV5640 + AS608 + RC522 + Servo]
-    API[FastAPI monolith\nBusiness rules + Face AI]
-    DB[(MySQL\nSource of truth)]
+    ESP[ESP32-S3-CAM\nOV5640 + button + AS608 + TFT + green/red LEDs]
+    UI[Web UI / Node-RED]
+    API[FastAPI monolith\nREST + rules + YuNet/SFace]
+    CACHE[Embedding cache\nin memory]
+    GAS[Apps Script Web App\nAuth + LockService + JSON actions]
+    GS[(Google Sheets\nPrimary data store)]
+    GD[(Google Drive\nPrivate images, optional)]
     MQTT[(Mosquitto MQTT)]
-    NR[Node-RED Dashboard]
-    GS[Google Sheets\nOptional, one-way]
 
     ESP -->|JPEG multipart / REST| API
-    ESP <-->|Heartbeat, events, commands, responses| MQTT
-    API <-->|Events, commands, responses| MQTT
-    API <-->|Transactions| DB
-    NR -->|REST queries and actions| API
-    MQTT -->|Realtime status| NR
-    DB -->|sync_queue via worker| GS
+    ESP <-->|events, commands, responses| MQTT
+    API <-->|events, commands, responses| MQTT
+    UI -->|REST| API
+    MQTT -->|realtime status| UI
+    API <-->|HTTPS JSON + token| GAS
+    API <--> CACHE
+    GAS <--> GS
+    GAS -. optional .-> GD
 ```
 
-Ranh giới quan trọng: Node-RED không có kết nối MySQL; ESP32 không tự quyết
-định attendance hay quyền RFID; Google Sheets không ghi ngược về MySQL.
+Ranh giới bắt buộc: ESP32/UI không biết Apps Script token; Apps Script không
+nhận JPEG recognition và không chạy OpenCV; Google Sheets không thay thế cache
+embedding trong luồng nhận diện nóng.
 
-## 4. Các luồng chính
+## 4. Face enrollment và recognition
 
-### 4.1 Face attendance
+### Enrollment
 
-1. ESP32 chụp một JPEG VGA và gửi multipart tới FastAPI.
-2. FastAPI phát hiện khuôn mặt và yêu cầu đúng một khuôn mặt.
-3. FastAPI tạo embedding, matching và tìm `employee_id`.
-4. `AttendanceService` dùng thời gian server, kiểm tra idempotency, duplicate 30
-   giây và giới hạn CHECK_IN/CHECK_OUT trong ngày.
-5. FastAPI ghi MySQL trong transaction và trả kết quả REST.
-6. Frame được ESP32 giải phóng trong `finally`. Luồng này không mở cửa.
+1. UI gửi 3–5 JPEG multipart tới `POST /api/v1/faces/enroll`.
+2. FastAPI yêu cầu đúng một khuôn mặt trong từng ảnh và tạo embedding SFace.
+3. Mỗi embedding được chuẩn hóa float32 128 chiều rồi mã hóa Base64.
+4. Repository gửi một request `faces.replace` gồm toàn bộ batch tới Apps Script.
+5. Apps Script append batch mới dưới một `enrollment_id`, sau đó cập nhật
+   `Employees.active_face_enrollment_id` trong cùng vùng `ScriptLock`.
+6. FastAPI refresh cache. Ảnh JPEG được giải phóng; mặc định không lưu ảnh gốc.
 
-### 4.2 Fingerprint attendance
+Việc dùng con trỏ `active_face_enrollment_id` giúp batch cũ vẫn còn để audit
+nhưng chỉ một batch được nhận diện. Nếu append batch mới lỗi, con trỏ chưa đổi
+và batch cũ vẫn hoạt động.
 
-1. AS608 tìm `finger_id` cục bộ.
-2. ESP32 publish attendance event qua MQTT.
-3. FastAPI ánh xạ `(device_id, finger_id)` tới nhân viên.
-4. Cùng một `AttendanceService` xử lý như face, kể cả chống trùng xuyên phương
-   thức.
-5. FastAPI publish kết quả tới topic response để ESP32 hiển thị phản hồi.
-6. Luồng này không mở cửa.
+### Recognition
 
-### 4.3 RFID access control
+1. Preview start prewarm model và active profiles trong background.
+2. ESP32 hoặc UI gửi một JPEG tới `POST /api/v1/faces/recognize`.
+3. FastAPI phát hiện đúng một mặt, tạo embedding và so sánh với cache active.
+4. Khi match đạt threshold, FastAPI gửi thẳng `attendance.process` tới Apps Script;
+   không lặp thêm request lookup event/device trước đó.
+5. Apps Script khóa ghi, kiểm tra event replay, employee/device, duplicate 30
+   giây và số action trong ngày rồi append CHECK_IN/CHECK_OUT.
+6. FastAPI cache bounded kết quả event gần nhất và trả cho nguồn gọi. Khuôn mặt
+   không mở cửa.
 
-1. RC522 đọc và chuẩn hóa UID rồi ESP32 publish access event.
-2. FastAPI kiểm tra card tồn tại, card active và employee active.
-3. FastAPI luôn ghi `access_events`, kể cả kết quả `DENIED` và không tìm thấy
-   nhân viên.
-4. Nếu hợp lệ, FastAPI publish door command có `expires_at`.
-5. ESP32 trả `ACCEPTED`, mở servo, tự khóa sau 3–5 giây rồi trả `COMPLETED`.
-6. RFID tuyệt đối không ghi `attendance_events`.
+## 5. Attendance atomicity trên Sheets
 
-### 4.4 Door command từ Dashboard
+Google Sheets không có transaction/unique constraint. `attendance.process`
+phải thực hiện toàn bộ các bước sau dưới một `ScriptLock`:
 
-1. Node-RED gọi `POST /api/v1/devices/{device_id}/door`.
-2. FastAPI kiểm tra thiết bị và tạo command còn hạn.
-3. FastAPI publish command qua MQTT; Node-RED không publish trực tiếp.
-4. ESP32 trả `ACCEPTED` và `COMPLETED`, hoặc `REJECTED`/`FAILED`.
+1. Nếu `event_id` đã tồn tại, trả đúng event cũ.
+2. Kiểm tra employee và device tồn tại, active.
+3. Lấy event gần nhất của employee xuyên mọi source; dưới 30 giây trả duplicate.
+4. Lấy event cùng ngày: 0 row tạo CHECK_IN, 1 row CHECK_IN tạo CHECK_OUT, đủ hai
+   action thì từ chối.
+5. Tính late/early/working bằng thời gian server `Asia/Ho_Chi_Minh`.
+6. Append đúng một row, flush, trả row vừa ghi và nhả lock trong `finally`.
 
-### 4.5 Device heartbeat
+FastAPI validate trước để trả lỗi sớm; Apps Script vẫn phải kiểm tra lại các bất
+biến trên vì đây là biên ghi dữ liệu có cạnh tranh.
 
-1. ESP32 publish trạng thái online định kỳ lên topic retained `status`.
-2. FastAPI cập nhật `devices.last_seen_at` bằng thời gian server.
-3. Last Will retained chuyển trạng thái thành offline khi kết nối mất bất thường.
-4. Node-RED chỉ hiển thị trạng thái nhận từ MQTT/FastAPI.
+## 6. Fingerprint và MQTT
 
-### 4.6 Command response
+- AS608 gửi `ACCESS_REQUEST` qua MQTT → FastAPI → Apps Script action
+  `access.process_fingerprint`; nó không gọi `AttendanceService`.
+- Apps Script quyết định `GRANTED`/`DENIED` và ghi `AccessEvents` idempotent.
+- Firmware chỉ mở relay khi `GRANTED`; khi relay chưa được lắp, TFT/LED vẫn báo
+  quyết định nhưng cửa không được kích.
+- Heartbeat cập nhật `Devices` qua FastAPI/Apps Script; Node-RED chỉ hiển thị.
+- RC522/RFID được tạm hoãn ngày 2026-11-21 và không có trong runtime hiện tại.
 
-Mỗi command/event dùng một `correlation_id`. Response tham chiếu đúng
-`command_id` hoặc `event_id`, đi qua các trạng thái `ACCEPTED`, `COMPLETED`,
-`REJECTED` hoặc `FAILED`. Backend và ESP32 đều phải bỏ qua identifier đã xử lý.
+TFT thay LCD1602 và dùng landscape 320x240. JPEG vẫn được gửi nguyên bản tới
+FastAPI; song song, firmware giải mã vào framebuffer RGB565 dùng lại để hiển thị
+cục bộ, không lưu ảnh. Touch và microSD không tham gia MVP. Lỗi TFT không được
+làm hỏng attendance.
 
-## 5. Luồng khởi động ESP32
+## 7. Bảo mật và vận hành
 
-1. Đặt servo về trạng thái **khóa trước mọi kết nối mạng**.
-2. Khởi tạo RGB/buzzer/LCD, camera, AS608 và RC522; lỗi ngoại vi không được làm
-   cửa mở.
-3. Kết nối Wi-Fi với retry không block dài.
-4. Đồng bộ thời gian để kiểm tra `expires_at`.
-5. Kết nối MQTT, cấu hình Last Will và subscribe command topics.
-6. Publish trạng thái online và bắt đầu heartbeat.
-7. Chỉ bật watchdog sau khi các luồng chính đã ổn định.
+- `APPS_SCRIPT_URL` và `APPS_SCRIPT_TOKEN` nằm trong `.env`; token tương ứng nằm
+  trong Script Properties. Không đặt token trong query string hoặc source.
+- Deployment chạy với quyền chủ sở hữu và chỉ trả dữ liệu sau khi xác thực.
+- Không dùng `DriveApp.Access.ANYONE_WITH_LINK` cho dữ liệu sinh trắc học.
+- Không trả raw embedding hoặc Drive file ID cho ESP32/Node-RED nếu không cần.
+- FastAPI có timeout và retry hữu hạn chỉ cho request đọc hoặc request ghi có
+  `event_id`/request ID idempotent.
+- Health phải phân biệt FastAPI sống và Apps Script/Sheets truy cập được.
+- Quota/timeout Apps Script phải được ghi log rõ; không trả thành công giả.
 
-## 6. Quy tắc an toàn bắt buộc
+## 8. Trình tự migration an toàn
 
-- Backend hoặc MQTT offline thì cửa tiếp tục khóa; không có allow-list RFID
-  offline trong MVP.
-- RFID chỉ kiểm soát cửa, không tạo attendance.
-- Face và fingerprint chỉ tạo attendance, không mở cửa.
-- ESP32 từ chối command hết hạn, sai `device_id` hoặc `command_id` đã xử lý.
-- Servo luôn khóa khi boot và tự khóa sau 3–5 giây.
-- Camera dùng một framebuffer; không giữ nhiều JPEG trong RAM và luôn trả buffer
-  sau capture/upload.
-- Device payload không chứa mật khẩu Wi-Fi, broker credential hoặc secret.
-- Tất cả quyết định về nhân viên, attendance và access thuộc FastAPI.
+1. Chốt contract này và data model.
+2. Thêm source Apps Script và setup worksheet, chưa đổi runtime FastAPI.
+3. Viết `sheets_repository.py` cùng test mock/contract.
+4. Chuyển EmployeeService và AttendanceService, chạy test cạnh tranh thật — đã
+   hoàn thành ngày 2026-11-13 trên Apps Script Version 3.
+5. Chuyển FaceProfiles — hoàn thành storage round-trip ngày 2026-11-13 trên
+   Apps Script Version 4 và hoàn thành kiểm thử recognition thật với 3 người,
+   `NO_FACE`, `MULTIPLE_FACES`, `NOT_RECOGNIZED` ngày 2026-11-14.
+6. Dependency/config MySQL đã được gỡ sau khi integration Apps Script đạt;
+   lịch sử Git vẫn giữ bản cũ.
 
-## 7. Triển khai MVP
-
-Các tiến trình chạy trực tiếp trên Windows: FastAPI trong `.venv`, MySQL,
-Mosquitto và Node-RED cài cục bộ. Google Sheets chỉ được bật khi bắt buộc.
-Thiết kế này giữ một backend và một database để giảm rủi ro tích hợp trong thời
-gian bốn tuần.
+Không triển khai tất cả bước migration trong một commit khó rollback.

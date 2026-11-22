@@ -1,49 +1,89 @@
 # Project structure
 
-The repository is organized by runtime responsibility while remaining a small,
-single-person MVP. Stage 6 adds the Face AI adapter on top of the transactional
-attendance service; a file existing here still does not imply that every later
-feature works.
+Repository được chia theo runtime. Quyết định chuyển persistence từ MySQL sang
+Google Sheets + Apps Script đã được chốt ở Giai đoạn 1. Giai đoạn 2 đã tạo ranh
+giới cấu hình; Giai đoạn 4–6 đã deploy và vượt integration test lưu trữ thật.
+EmployeeService, AttendanceService và FaceService đều dùng Apps Script.
 
-## Directories and current state
+## Cấu trúc thực tế hiện tại
 
-| Path | Role | Current state |
+| Path | Vai trò | Trạng thái |
 | --- | --- | --- |
-| `firmware/` | MicroPython application and ESP32 peripheral integrations. | `camera_smoke_test.py` is the existing Stage 0 hardware test. `hardware_config.py` is the constants-only source of GPIO assignments. `config.example.py` is a safe template. `main.py`, `camera_handler.py`, `fingerprint.py`, `rfid.py`, `door.py`, `wifi_manager.py`, and `mqtt_client.py` are skeletons and perform no hardware or network access. |
-| `backend/` | FastAPI entry points, configuration, persistence, and business services. | Stage 6 activates `face_service.py`, the three `/api/v1/faces` routes, and `download_face_models.py` in addition to the Stage 4/5 services. `mock_camera_receiver.py` remains the separate camera test app. MQTT service is still a skeleton. |
-| `backend/models/` | Local OpenCV Zoo ONNX weights downloaded by the setup command. | YuNet and SFace are verified by SHA-256 and ignored by Git; raw face photos are never stored here. |
-| `database/` | MySQL schema and deterministic demo seed. | `schema.sql` defines the MySQL 8 tables, foreign keys, unique constraints, indexes, and three demo employees. It was verified on local MySQL 8.4.9 and never drops existing tables. |
-| `nodered/` | Future Node-RED dashboard export. | `flows.json` is an empty valid flow array; no dashboard, MQTT credential, or MySQL node exists. |
-| `google_sheets/` | Optional one-way report synchronization. | `sync.py` is a documentation-only skeleton. No Google API or network integration exists. |
-| `tests/` | Automated foundation, transaction, Face AI, and hardware-test policy. | Stage 4 foundation tests run without MySQL; Stage 4–6 integration/model tests are opt-in. Real user-face and hardware results remain separate runtime checks. |
-| `docs/` | Architecture, contracts, data design, and project documentation. | Stage 1 design documents are active specifications, not implementations. |
-| `.venv/` | Local Windows Python environment. | Local-only and ignored by Git. |
+| `firmware/` | MicroPython và tích hợp ngoại vi ESP32. | Camera, AS608 và TFT đã có log thật. RC522 đang tạm hoãn; không dùng servo. `hardware_config.py` là nguồn GPIO duy nhất. |
+| `backend/` | FastAPI, YuNet/SFace, MQTT adapter, business service, camera preview và persistence hiện hành. | Employee/Attendance/Face/Fingerprint dùng `sheets_repository.py`; không có runtime RFID/access. |
+| `backend/models/` | Model YuNet/SFace tải cục bộ. | ONNX bị Git bỏ qua; không chứa ảnh khuôn mặt. |
+| `google_apps_script/` | Source Apps Script. | Version 5 đã deploy ngày 2026-11-19; health/setup và fingerprint resolve read-only đã PASS trên deployment thật. |
+| `tests/` | Unit/integration tests. | 96 test PASS, 6 opt-in skip cho phạm vi lõi, hai LED và hai nút vật lý. |
+| `docs/` | Contract kiến trúc, REST, MQTT, Sheets và phần cứng. | Giai đoạn 1 đã đổi target sang Apps Script. |
+| `.venv/` | Python environment cục bộ. | Bị Git bỏ qua. |
 
-## Configuration and generated artifacts
+## Cấu trúc target sau migration
 
-- `.env.example` and `firmware/config.example.py` contain placeholders safe to
-  commit.
-- Real secrets belong only in `.env` and `firmware/secrets.py`. Both paths are
-  ignored by Git and must never be committed.
-- `firmware/firmware.bin` and the camera firmware ZIP remain in `firmware/` so
-  Stage 0 flash instructions keep working. Git ignores both artifact types.
-- Stages 4–6 use MySQL Connector/Python and read local database credentials from
-  `.env`. MySQL Server 8.4.9 is installed directly on Windows as service
-  `MySQL84`, not through Docker.
-- YuNet/SFace recognition is implemented and connected to AttendanceService,
-  but remains pending validation with 3–5 real demo users. Mosquitto MQTT,
-  Node-RED, peripheral integrations, fingerprint adapter, and Google Sheets
-  synchronization are not implemented yet.
+```text
+smart-attendance/
+├── backend/
+│   ├── main.py
+│   ├── sheets_repository.py
+│   ├── employee_service.py
+│   ├── attendance_service.py
+│   ├── fingerprint_service.py
+│   ├── mqtt_service.py
+│   └── face_service.py
+├── google_apps_script/
+│   ├── Code.gs
+│   ├── Setup.gs
+│   └── appsscript.json
+├── firmware/
+│   ├── main.py
+│   ├── camera_handler.py
+│   ├── tft_display.py
+│   ├── status_led.py
+│   ├── face_button.py
+│   └── hardware_config.py
+├── tests/
+└── docs/
+```
 
-## Design documents
+`google_apps_script/` và `sheets_repository.py` đã hoàn tất phần persistence
+Giai đoạn 4–6 và vượt deployment/integration test thật. Giai đoạn 6 đã đóng;
+Giai đoạn 7 cũng đã PASS với ảnh OV5640 thật gửi từ ESP32 tới FastAPI và event
+được xác nhận lại từ Google Sheets. Giai đoạn 8 đã hoàn tất code/test host,
+AS608 thật đã nhận đúng `finger_id=1` và Apps Script Version 5 đã deploy;
+credential đã bind với Employee 9 và event MQTT thật đã tạo/đọc lại row
+`source=fingerprint` trong Google Sheets ngày 2026-11-19. Replay không tạo row
+thứ hai; Stage 8 đã đóng.
 
-- `SYSTEM_ARCHITECTURE.md`: MVP components, ownership, data flows, startup, and
-  fail-safe rules.
-- `REST_API_CONTRACT.md`: versioned REST endpoints, envelopes, examples, and
-  error codes.
-- `MQTT_CONTRACT.md`: topics, message envelopes, QoS, retain, Last Will, and
-  reconnect rules.
-- `DATA_MODEL.md`: planned MySQL tables, keys, indexes, relationships, and
-  transaction invariants.
-- `DEFERRED_HARDWARE_TESTS.md`: actual ESP32-S3-CAM results from Stage 3,
-  including the explicitly partial 10-minute soak observation.
+Stage 9/RC522 được người dùng tạm hoãn ngày 2026-11-21. Driver, runtime, MQTT
+access flow và Apps Script action RFID không nằm trong source đang chạy. Chỉ xem
+xét lại sau khi hệ thống lõi ổn định; GPIO47/48 dùng cho hai LED thường xanh/đỏ.
+
+TFT code dùng `jpeg.Decoder` của camera firmware, framebuffer RGB565 big-endian
+320x240 tái sử dụng trên giao diện landscape 320x240 và ILI9341 SPI. Cờ
+`TFT_ENABLED` mặc định `False`; chỉ bật
+sau khi xác nhận module thật. Driver fail-open để lỗi/thiếu TFT không chặn face
+hoặc fingerprint access. Chi tiết tại `docs/TFT_DISPLAY.md`.
+
+`backend/static/camera_preview.html` là trang căn chỉnh camera cục bộ. Trang gọi
+ba endpoint proxy cố định trong FastAPI; proxy chỉ cho phép IPv4 private, giới
+hạn kích thước response và không lưu JPEG.
+
+## Secrets và artifact
+
+- `.env` và `firmware/secrets.py` chứa secret thật, bị Git bỏ qua.
+- `.env.example` và `firmware/config.example.py` chỉ chứa placeholder.
+- `APPS_SCRIPT_URL` và `APPS_SCRIPT_TOKEN` sẽ nằm trong `.env`; token phía
+  Google nằm trong Script Properties, không nằm trong `.gs`.
+- Spreadsheet ID, Drive folder ID, deployment ID và token thật không commit.
+- Firmware `.bin`/`.zip`, log, cache Python và ONNX model tải về bị Git bỏ qua.
+- Ảnh enrollment mặc định không lưu; nếu bật Drive thì file phải private.
+
+## Tài liệu thiết kế
+
+- `SYSTEM_ARCHITECTURE.md`: ranh giới FastAPI/Apps Script/Sheets/ESP32.
+- `GOOGLE_APPS_SCRIPT_CONTRACT.md`: transport, action, auth, lock và đánh giá
+  script nhóm cung cấp.
+- `DATA_MODEL.md`: worksheet/header và bất biến dữ liệu.
+- `REST_API_CONTRACT.md`: REST API ổn định mà UI/firmware gọi.
+- `MQTT_CONTRACT.md`: topic và message contract.
+- `DEFERRED_HARDWARE_TESTS.md`: log/kết quả phần cứng thật, gồm soak chưa đủ 10
+  phút; không bị thay đổi bởi migration persistence.

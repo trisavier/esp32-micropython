@@ -1,20 +1,40 @@
-"""FastAPI application through the Stage 6 Face AI service."""
+"""FastAPI app with Apps Script persistence, Face AI, and operator pages."""
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 from datetime import date
 import logging
 from pathlib import Path as FileSystemPath
 from typing import Annotated, Any
 from uuid import UUID
 
-from fastapi import FastAPI, File, Form, Path, Query, Request, UploadFile, status
+from fastapi import (
+    BackgroundTasks,
+    FastAPI,
+    File,
+    Form,
+    Path,
+    Query,
+    Request,
+    UploadFile,
+    status,
+)
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse
-from mysql.connector import Error as MySQLError
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import WithJsonSchema
 
-from backend.database import DatabaseConfigurationError, DatabaseUnavailableError
+from backend.camera_preview_service import (
+    CameraDeviceError,
+    CameraDeviceResponse,
+    request_camera_device,
+)
+from backend.access_service import (
+    AccessServiceError,
+    AccessValidationError,
+    list_access_events,
+)
 from backend.attendance_service import (
     AttendanceServiceError,
     AttendanceValidationError,
@@ -36,8 +56,17 @@ from backend.face_service import (
     delete_face_profiles,
     enroll_face,
     recognize_face,
+    warm_face_runtime,
 )
+from backend.fingerprint_service import (
+    FingerprintServiceError,
+    bind_fingerprint_credential,
+)
+from backend.mqtt_service import get_mqtt_service
 from backend.schemas import (
+    AccessHistoryFilters,
+    AccessList,
+    AccessResult,
     ApiResponse,
     AttendanceHistoryFilters,
     AttendanceList,
@@ -50,22 +79,49 @@ from backend.schemas import (
     FaceDeleteResult,
     FaceEnrollmentResult,
     FaceRecognitionMetadata,
+    FingerprintCredential,
+    FingerprintCredentialBind,
+    FingerprintEnrollCommandInput,
     HealthData,
 )
 
 
 LOGGER = logging.getLogger(__name__)
 FACE_TEST_PAGE = FileSystemPath(__file__).resolve().parent / "static" / "face_test.html"
+CAMERA_PREVIEW_PAGE = (
+    FileSystemPath(__file__).resolve().parent / "static" / "camera_preview.html"
+)
 
 BinaryUpload = Annotated[
     UploadFile,
     WithJsonSchema({"type": "string", "format": "binary"}),
 ]
 
+@asynccontextmanager
+async def app_lifespan(_app: FastAPI):
+    mqtt_service = get_mqtt_service()
+    mqtt_service.start()
+    try:
+        yield
+    finally:
+        mqtt_service.stop()
+
+
 app = FastAPI(
     title="Smart Attendance API",
-    version="0.6.0",
-    description="Stage 6 Face AI and transactional attendance service",
+    version="0.10.0",
+    description="Face attendance and fingerprint access with ESP32 and Apps Script",
+    lifespan=app_lifespan,
+)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origin_regex=(
+        r"^http://(?:localhost|127\.0\.0\.1|10(?:\.\d{1,3}){3}|"
+        r"192\.168(?:\.\d{1,3}){2}|172\.(?:1[6-9]|2\d|3[01])"
+        r"(?:\.\d{1,3}){2}):1880$"
+    ),
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Content-Type"],
 )
 
 
@@ -111,6 +167,13 @@ async def attendance_error_handler(
     return _error(exception.code, str(exception), exception.status_code)
 
 
+@app.exception_handler(AccessServiceError)
+async def access_error_handler(
+    _request: Request, exception: AccessServiceError
+) -> JSONResponse:
+    return _error(exception.code, str(exception), exception.status_code)
+
+
 @app.exception_handler(FaceServiceError)
 async def face_error_handler(
     _request: Request, exception: FaceServiceError
@@ -118,27 +181,18 @@ async def face_error_handler(
     return _error(exception.code, str(exception), exception.status_code)
 
 
-@app.exception_handler(DatabaseConfigurationError)
-@app.exception_handler(DatabaseUnavailableError)
-async def database_error_handler(
-    _request: Request, exception: RuntimeError
+@app.exception_handler(FingerprintServiceError)
+async def fingerprint_error_handler(
+    _request: Request, exception: FingerprintServiceError
 ) -> JSONResponse:
-    LOGGER.warning("Database unavailable: %s", exception)
-    return _error(
-        "DATABASE_UNAVAILABLE",
-        "Database is not configured or is currently unavailable",
-        status.HTTP_503_SERVICE_UNAVAILABLE,
-    )
+    return _error(exception.code, str(exception), exception.status_code)
 
 
-@app.exception_handler(MySQLError)
-async def mysql_error_handler(_request: Request, exception: MySQLError) -> JSONResponse:
-    LOGGER.exception("Unhandled MySQL error", exc_info=exception)
-    return _error(
-        "INTERNAL_ERROR",
-        "An internal database error occurred",
-        status.HTTP_500_INTERNAL_SERVER_ERROR,
-    )
+@app.exception_handler(CameraDeviceError)
+async def camera_device_error_handler(
+    _request: Request, exception: CameraDeviceError
+) -> JSONResponse:
+    return _error(exception.code, str(exception), exception.status_code)
 
 
 @app.get("/health", include_in_schema=False)
@@ -149,14 +203,165 @@ def legacy_health() -> dict[str, str]:
 
 @app.get("/api/v1/health", response_model=ApiResponse[HealthData])
 def health() -> dict[str, Any]:
-    """Report process health without requiring MySQL to be online."""
+    """Report FastAPI process health."""
     return _success({"status": "ok", "service": "smart-attendance-api"})
+
+
+@app.get("/api/v1/devices/{device_id}/mqtt-status")
+def mqtt_device_status(
+    device_id: str = Path(min_length=3, max_length=64),
+) -> Any:
+    """Return the latest heartbeat, treating silence over 45 seconds as offline."""
+    device_status = get_mqtt_service().device_status(device_id)
+    if device_status is None:
+        return _error(
+            "DEVICE_STATUS_UNKNOWN",
+            "No MQTT heartbeat has been received for this device",
+            status.HTTP_404_NOT_FOUND,
+        )
+    return _success(device_status)
+
+
+def _publish_device_command(
+    device_id: str,
+    command_name: str,
+    payload: dict[str, Any] | None = None,
+) -> Any:
+    mqtt_service = get_mqtt_service()
+    device_status = mqtt_service.device_status(device_id)
+    if device_status is None or device_status["status"] != "ONLINE":
+        return _error(
+            "DEVICE_OFFLINE",
+            "The device has no current ONLINE heartbeat",
+            status.HTTP_409_CONFLICT,
+        )
+    try:
+        return _success(
+            mqtt_service.publish_command(device_id, command_name, payload)
+        )
+    except RuntimeError as exc:
+        return _error("MQTT_UNAVAILABLE", str(exc), status.HTTP_503_SERVICE_UNAVAILABLE)
+
+
+@app.post(
+    "/api/v1/devices/{device_id}/commands/capture-face",
+    status_code=status.HTTP_202_ACCEPTED,
+)
+def command_capture_face(
+    device_id: str = Path(min_length=3, max_length=64),
+) -> Any:
+    """Ask one online ESP32 to perform a single face attendance scan."""
+    return _publish_device_command(device_id, "capture-face")
+
+
+@app.post(
+    "/api/v1/devices/{device_id}/commands/enroll-fingerprint",
+    status_code=status.HTTP_202_ACCEPTED,
+)
+def command_enroll_fingerprint(
+    command: FingerprintEnrollCommandInput,
+    device_id: str = Path(min_length=3, max_length=64),
+) -> Any:
+    """Ask one online ESP32 to enroll two scans into an AS608 slot."""
+    return _publish_device_command(
+        device_id,
+        "enroll-fingerprint",
+        {"finger_id": command.finger_id},
+    )
+
+
+@app.get("/api/v1/devices/{device_id}/commands/{command_id}")
+def mqtt_command_status(
+    device_id: str = Path(min_length=3, max_length=64),
+    command_id: UUID = Path(),
+) -> Any:
+    """Return the latest ACCEPTED/COMPLETED/FAILED state for a command."""
+    command = get_mqtt_service().command_status(device_id, str(command_id))
+    if command is None:
+        return _error(
+            "COMMAND_NOT_FOUND",
+            "No MQTT command with this ID exists for the device",
+            status.HTTP_404_NOT_FOUND,
+        )
+    return _success(command)
 
 
 @app.get("/face-test", include_in_schema=False, response_class=FileResponse)
 def face_test_page() -> FileResponse:
     """Serve a local-only operator page for Stage 6 face testing."""
     return FileResponse(FACE_TEST_PAGE, media_type="text/html")
+
+
+@app.get("/camera-preview", include_in_schema=False, response_class=FileResponse)
+def camera_preview_page() -> FileResponse:
+    """Serve the LAN-only ESP32 snapshot and attendance control page."""
+    return FileResponse(CAMERA_PREVIEW_PAGE, media_type="text/html")
+
+
+def _camera_device_response(response: CameraDeviceResponse) -> Response:
+    return Response(
+        content=response.body,
+        status_code=response.status_code,
+        media_type=response.content_type,
+        headers={"Cache-Control": "no-store, max-age=0"},
+    )
+
+
+def _warm_face_runtime_safely() -> None:
+    try:
+        result = warm_face_runtime()
+        LOGGER.info("Face runtime warmed with %s active profiles", result["active_profiles"])
+    except Exception as exception:
+        LOGGER.warning("Face runtime warm-up failed: %s", exception)
+
+
+@app.get("/api/v1/camera/device-health", response_class=Response)
+def camera_device_health(
+    device_host: str = Query(min_length=7, max_length=15),
+) -> Response:
+    """Proxy ESP32 health while allowing only a private IPv4 destination."""
+    return _camera_device_response(request_camera_device(device_host, "/health"))
+
+
+@app.get("/api/v1/camera/snapshot", response_class=Response)
+def camera_snapshot(
+    device_host: str = Query(min_length=7, max_length=15),
+) -> Response:
+    """Proxy one JPEG through RAM without writing it to disk or persistence."""
+    return _camera_device_response(request_camera_device(device_host, "/snapshot"))
+
+
+@app.post("/api/v1/camera/preview-start", response_class=Response)
+def camera_preview_start(
+    background_tasks: BackgroundTasks,
+    device_host: str = Query(min_length=7, max_length=15),
+) -> Response:
+    """Start a bounded low-latency QVGA alignment session."""
+    response = _camera_device_response(
+        request_camera_device(device_host, "/preview/start", method="POST")
+    )
+    background_tasks.add_task(_warm_face_runtime_safely)
+    return response
+
+
+@app.post("/api/v1/camera/preview-stop", response_class=Response)
+def camera_preview_stop(
+    device_host: str = Query(min_length=7, max_length=15),
+) -> Response:
+    """Stop alignment and return the ESP32 camera/Wi-Fi to the cool idle state."""
+    return _camera_device_response(
+        request_camera_device(device_host, "/preview/stop", method="POST")
+    )
+
+
+@app.post("/api/v1/camera/recognize", response_class=Response)
+def camera_recognize(
+    device_host: str = Query(min_length=7, max_length=15),
+) -> Response:
+    """Ask the ESP32 to capture once and send that frame to Face AI."""
+    return _camera_device_response(
+        request_camera_device(device_host, "/recognize", method="POST")
+    )
 
 
 @app.get("/api/v1/employees", response_model=ApiResponse[EmployeeList])
@@ -202,6 +407,16 @@ def employees_update(
 ) -> dict[str, Any]:
     """Update mutable employee fields through the persistence service."""
     return _success(update_employee(employee_id, payload))
+
+
+@app.post(
+    "/api/v1/fingerprints/credentials",
+    response_model=ApiResponse[FingerprintCredential],
+    status_code=status.HTTP_201_CREATED,
+)
+def fingerprints_bind(payload: FingerprintCredentialBind) -> dict[str, Any]:
+    """Bind an AS608 template slot after local two-scan enrollment."""
+    return _success(bind_fingerprint_credential(payload))
 
 
 def _read_upload(upload: UploadFile) -> bytes:
@@ -275,3 +490,28 @@ def attendance_list(
         page_size=page_size,
     )
     return _success(list_attendance(filters))
+
+
+@app.get("/api/v1/access-events", response_model=ApiResponse[AccessList])
+def access_event_list(
+    date_from: date | None = Query(default=None),
+    date_to: date | None = Query(default=None),
+    employee_id: int | None = Query(default=None, gt=0),
+    device_id: str | None = Query(default=None, max_length=64),
+    access_result: AccessResult | None = Query(default=None),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
+) -> dict[str, Any]:
+    """Return fingerprint access decisions for the operator dashboard."""
+    if date_from is not None and date_to is not None and date_from > date_to:
+        raise AccessValidationError("date_from must be on or before date_to")
+    filters = AccessHistoryFilters(
+        date_from=date_from,
+        date_to=date_to,
+        employee_id=employee_id,
+        device_id=device_id,
+        access_result=access_result,
+        page=page,
+        page_size=page_size,
+    )
+    return _success(list_access_events(filters))
