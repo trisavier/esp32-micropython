@@ -62,7 +62,7 @@ LED_ACTIVE_HIGH = True
 # Momentary button: GPIO39 -> button -> GND. Internal pull-up makes it active-low.
 FACE_SCAN_BUTTON_PIN = 39
 
-# Second momentary button: GPIO2 -> button -> GND. GPIO2 is no longer a buzzer.
+# Second momentary button: GPIO2 -> button -> GND.
 CAMERA_RESET_BUTTON_PIN = 2
 
 # Door actuator is intentionally unassigned until a relay/lock module and a

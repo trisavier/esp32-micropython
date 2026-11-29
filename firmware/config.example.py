@@ -35,7 +35,7 @@ AUTO_START_FINGERPRINT_ACCESS = False
 FACE_BUTTON_ENABLED = True
 FACE_BUTTON_DEBOUNCE_MS = 50
 FACE_RESULT_DISPLAY_SECONDS = 5
-# Before the final VGA recognition photo, show three QVGA frames on the TFT.
+# Before recognition, show VGA frames downscaled to the 320x240 TFT for clarity.
 FACE_TFT_PREVIEW_FRAMES = 10
 FACE_TFT_PREVIEW_INTERVAL_MS = 0
 

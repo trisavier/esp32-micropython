@@ -26,6 +26,7 @@ from backend.face_service import (
     get_face_engine,
     recognize_face,
     serialize_embedding_base64,
+    _decode_image,
     warm_face_runtime,
 )
 from backend.main import FACE_TEST_PAGE, app, face_test_page
@@ -131,6 +132,21 @@ class Stage6FaceContractTests(unittest.TestCase):
         encoded = base64.b64encode(invalid.astype("<f4").tobytes()).decode("ascii")
         with self.assertRaises(FaceModelDataError):
             deserialize_embedding_base64(encoded)
+
+    def test_image_decoder_accepts_common_non_jpeg_formats(self) -> None:
+        image = np.full((32, 32, 3), 220, dtype=np.uint8)
+        for extension in (".png", ".bmp"):
+            encoded, payload = cv2.imencode(extension, image)
+            self.assertTrue(encoded)
+            decoded = _decode_image(payload.tobytes())
+            self.assertEqual((32, 32), decoded.shape[:2])
+
+    def test_image_decoder_repairs_missing_jpeg_end_marker(self) -> None:
+        image = np.full((32, 32, 3), 220, dtype=np.uint8)
+        encoded, payload = cv2.imencode(".jpg", image)
+        self.assertTrue(encoded)
+        decoded = _decode_image(payload.tobytes()[:-2])
+        self.assertEqual((32, 32), decoded.shape[:2])
 
 
 class Stage6FaceAppsScriptServiceTests(unittest.TestCase):

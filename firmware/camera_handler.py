@@ -42,6 +42,9 @@ CAMERA_SHARPNESS = 1
 CAMERA_CONTRAST = 1
 CAMERA_AWB_GAIN = True
 CAPTURE_MODE_PREVIEW = "preview"
+# The TFT has a 320x240 panel, but a VGA source downsamples more cleanly than
+# a native QVGA JPEG and produces a sharper live image.
+CAPTURE_MODE_TFT_PREVIEW = "tft_preview"
 CAPTURE_MODE_RECOGNITION = "recognition"
 
 def validate_jpeg(frame):
@@ -90,7 +93,7 @@ class CameraHandler:
         return self._xclk_forced_low
 
     def initialize(self, capture_mode=CAPTURE_MODE_RECOGNITION):
-        """Initialize directly in QVGA preview or VGA recognition mode."""
+        """Initialize in web-preview QVGA, TFT-preview VGA, or recognition VGA."""
         if self._camera is not None:
             return
         if Camera is None:
@@ -101,6 +104,9 @@ class CameraHandler:
         if capture_mode == CAPTURE_MODE_PREVIEW:
             initial_frame_size = FrameSize.QVGA
             initial_label = "QVGA"
+        elif capture_mode == CAPTURE_MODE_TFT_PREVIEW:
+            initial_frame_size = FrameSize.VGA
+            initial_label = "VGA-TFT"
         elif capture_mode == CAPTURE_MODE_RECOGNITION:
             initial_frame_size = FrameSize.VGA
             initial_label = "VGA"
@@ -181,12 +187,15 @@ class CameraHandler:
         return self._camera is None and self._xclk_forced_low
 
     def _configure_capture_mode(self, capture_mode):
-        """Use QVGA for alignment and restore VGA before Face AI upload."""
+        """Select the requested web/TFT preview or recognition frame size."""
         if capture_mode == self._capture_mode:
             return
         if capture_mode == CAPTURE_MODE_PREVIEW:
             frame_size = FrameSize.QVGA
             label = "QVGA"
+        elif capture_mode == CAPTURE_MODE_TFT_PREVIEW:
+            frame_size = FrameSize.VGA
+            label = "VGA-TFT"
         elif capture_mode == CAPTURE_MODE_RECOGNITION:
             frame_size = FrameSize.VGA
             label = "VGA"

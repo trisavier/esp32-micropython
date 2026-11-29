@@ -36,6 +36,8 @@ class AccessStorageUnavailableError(AccessServiceError):
 ERROR_TYPES: dict[str, type[AccessServiceError]] = {
     "VALIDATION_ERROR": AccessValidationError,
     "EMPLOYEE_NOT_FOUND": AccessValidationError,
+    # An older Apps Script deployment may not have the Stage 11 action yet.
+    "ACTION_NOT_FOUND": AccessStorageUnavailableError,
 }
 
 

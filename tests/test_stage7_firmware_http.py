@@ -342,7 +342,7 @@ class Stage7FirmwareHttpTests(unittest.TestCase):
         self.assertEqual(0, FakePin.values[camera_handler.CAMERA_XCLK_PIN])
         self.assertEqual(1, native_camera.deinit_count)
 
-    def test_face_scan_renders_multiple_qvga_frames_on_tft(self) -> None:
+    def test_face_scan_renders_multiple_vga_frames_scaled_on_tft(self) -> None:
         class FakePreviewCamera:
             def __init__(self):
                 self.prepared_modes = []
@@ -376,9 +376,11 @@ class Stage7FirmwareHttpTests(unittest.TestCase):
             )
 
         self.assertTrue(displayed)
-        self.assertEqual([camera_handler.CAPTURE_MODE_PREVIEW], camera.prepared_modes)
         self.assertEqual(
-            [camera_handler.CAPTURE_MODE_PREVIEW] * 3,
+            [camera_handler.CAPTURE_MODE_TFT_PREVIEW], camera.prepared_modes
+        )
+        self.assertEqual(
+            [camera_handler.CAPTURE_MODE_TFT_PREVIEW] * 3,
             camera.capture_modes,
         )
         self.assertEqual(3, sum(name == "show_jpeg" for name, _args in calls))
@@ -469,8 +471,9 @@ class Stage7FirmwareHttpTests(unittest.TestCase):
         )
         self.assertGreaterEqual(
             firmware_source.count("await camera.prepare(CAPTURE_MODE_PREVIEW)"),
-            2,
+            1,
         )
+        self.assertIn("await camera.prepare(CAPTURE_MODE_TFT_PREVIEW)", firmware_source)
 
     def test_camera_proxy_only_accepts_private_ipv4_hosts(self) -> None:
         self.assertEqual("192.168.1.231", normalize_device_host("192.168.1.231"))

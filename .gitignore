@@ -11,6 +11,10 @@ __pycache__/
 
 # Runtime logs
 *.log
+run_logs/
+
+# Local session handoff may contain internal network/layout details
+SESSION_HANDOFF_SMART_ATTENDANCE.txt
 
 # Downloaded Face AI models
 backend/models/*.onnx

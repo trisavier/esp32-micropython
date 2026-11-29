@@ -140,8 +140,8 @@ class OpenCVFaceEngine:
         self._lock = Lock()
 
     def extract_embedding(self, image_bytes: bytes) -> np.ndarray:
-        """Decode one JPEG and return one normalized SFace embedding."""
-        image = _decode_jpeg(image_bytes)
+        """Decode one supported image and return one normalized SFace embedding."""
+        image = _decode_image(image_bytes)
         height, width = image.shape[:2]
         with self._lock:
             try:
@@ -189,21 +189,27 @@ def _call_repository(callback: Callable[[SheetsRepository], ResultT]) -> ResultT
         ) from exc
 
 
-def _decode_jpeg(image_bytes: bytes) -> np.ndarray:
+def _decode_image(image_bytes: bytes) -> np.ndarray:
+    """Decode common image formats through OpenCV without trusting file suffixes."""
     settings = get_settings()
     if not image_bytes:
-        raise FaceValidationError("JPEG file is empty")
+        raise FaceValidationError("Image file is empty")
     if len(image_bytes) > settings.face_max_upload_bytes:
-        raise FaceValidationError("JPEG exceeds FACE_MAX_UPLOAD_BYTES")
-    if not image_bytes.startswith(b"\xff\xd8") or not image_bytes.endswith(b"\xff\xd9"):
-        raise FaceValidationError("File is not a complete JPEG")
+        raise FaceValidationError("Image exceeds FACE_MAX_UPLOAD_BYTES")
     encoded = np.frombuffer(image_bytes, dtype=np.uint8)
     image = cv2.imdecode(encoded, cv2.IMREAD_COLOR)
+    # Some phone/export tools omit the JPEG EOI marker even though OpenCV can
+    # still decode the pixels after the marker is restored.
+    if image is None and image_bytes.startswith(b"\xff\xd8") and not image_bytes.endswith(b"\xff\xd9"):
+        repaired = np.frombuffer(image_bytes + b"\xff\xd9", dtype=np.uint8)
+        image = cv2.imdecode(repaired, cv2.IMREAD_COLOR)
     if image is None or image.size == 0:
-        raise FaceValidationError("JPEG could not be decoded")
+        raise FaceValidationError(
+            "Unsupported or invalid image. Use JPG, PNG, WEBP or BMP."
+        )
     height, width = image.shape[:2]
     if height * width > settings.face_max_image_pixels:
-        raise FaceValidationError("Decoded JPEG exceeds FACE_MAX_IMAGE_PIXELS")
+            raise FaceValidationError("Decoded image exceeds FACE_MAX_IMAGE_PIXELS")
     return image
 
 
@@ -363,9 +369,9 @@ def _require_employee_active(employee_id: int) -> None:
 
 
 def enroll_face(employee_id: int, images: Sequence[bytes]) -> dict[str, Any]:
-    """Replace one employee's active profiles using three to five JPEGs."""
+    """Replace one employee's active profiles using three to five images."""
     if not MIN_ENROLLMENT_IMAGES <= len(images) <= MAX_ENROLLMENT_IMAGES:
-        raise FaceValidationError("Enrollment requires between 3 and 5 JPEG files")
+        raise FaceValidationError("Enrollment requires between 3 and 5 image files")
 
     _require_employee_active(employee_id)
     embeddings: list[np.ndarray] = []

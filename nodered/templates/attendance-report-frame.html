@@ -1,0 +1,63 @@
+<template>
+  <div class="sa-report-frame">
+    <iframe
+      class="sa-report-iframe"
+      :src="reportUrl"
+      title="Báo cáo điểm danh theo ngày"
+      loading="eager"
+    ></iframe>
+  </div>
+</template>
+
+<script>
+export default {
+  computed: {
+    reportUrl() {
+      const host = window.location.hostname || '127.0.0.1';
+      return `${window.location.protocol}//${host}:8000/attendance-report`;
+    }
+  }
+};
+</script>
+
+<style>
+#nrdb-ui-group-sa-ui-group,
+#nrdb-ui-group-sa-ui-group > .v-card,
+.nrdb-ui-group:has(.sa-report-frame),
+.nrdb-ui-group:has(.sa-report-frame) > .v-card {
+  min-height: calc(100vh - 100px) !important;
+  height: auto !important;
+  width: 100% !important;
+  display: flex !important;
+  flex-direction: column !important;
+  flex: 1 1 auto !important;
+  background: #ffffff !important;
+  border-radius: 16px !important;
+  overflow: hidden !important;
+}
+
+.nrdb-ui-widget.nrdb-ui-template:has(.sa-report-frame) {
+  overflow: hidden !important;
+  height: calc(100vh - 100px) !important;
+  min-height: calc(100vh - 100px) !important;
+  max-height: none !important;
+  padding: 0 !important;
+}
+
+.sa-report-frame {
+  width: 100%;
+  height: calc(100vh - 100px);
+  min-height: 720px;
+  overflow: hidden;
+  background: #f8f9fb;
+}
+
+.sa-report-iframe {
+  display: block;
+  width: 100%;
+  height: 100%;
+  min-height: 720px;
+  border: 0;
+  background: #f8f9fb;
+}
+</style>

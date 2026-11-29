@@ -194,17 +194,17 @@
         <div class="card-head">
           <div>
             <h2>Đăng ký khuôn mặt</h2>
-            <p>Chọn từ 3 đến 5 ảnh JPEG của cùng một người.</p>
+            <p>Chọn từ 3 đến 5 ảnh JPG, PNG, WEBP hoặc BMP của cùng một người.</p>
           </div>
           <span class="tag">Bước 2</span>
         </div>
 
         <div id="enroll-dropzone" class="dropzone">
-          <input id="enroll-files" type="file" accept="image/jpeg,.jpg,.jpeg" multiple aria-label="Chọn ảnh đăng ký khuôn mặt">
+          <input id="enroll-files" type="file" accept="image/jpeg,image/png,image/webp,image/bmp,.jpg,.jpeg,.png,.webp,.bmp" multiple aria-label="Chọn ảnh đăng ký khuôn mặt">
           <div>
             <span class="drop-icon">＋</span>
             <strong>Kéo thả hoặc bấm để chọn ảnh</strong>
-            <small>3–5 JPEG · mỗi ảnh chỉ một khuôn mặt</small>
+            <small>3–5 ảnh JPG/PNG/WEBP/BMP · mỗi ảnh chỉ một khuôn mặt</small>
           </div>
         </div>
         <div id="enroll-previews" class="previews"></div>
@@ -230,7 +230,7 @@
           <input id="device-id" type="text" value="esp32-s3-cam-01" maxlength="64">
         </div>
         <div id="recognize-dropzone" class="dropzone">
-          <input id="recognize-file" type="file" accept="image/jpeg,.jpg,.jpeg" aria-label="Chọn ảnh nhận diện">
+          <input id="recognize-file" type="file" accept="image/jpeg,image/png,image/webp,image/bmp,.jpg,.jpeg,.png,.webp,.bmp" aria-label="Chọn ảnh nhận diện">
           <div>
             <span class="drop-icon">◎</span>
             <strong>Chọn một ảnh nhận diện mới</strong>
@@ -373,7 +373,9 @@
 
     function setEnrollFiles(files) {
       clearObjectUrls();
-      state.enrollFiles = Array.from(files).filter((file) => file.type === "image/jpeg" || /\.jpe?g$/i.test(file.name)).slice(0, 5);
+      const supportedTypes = new Set(["image/jpeg", "image/png", "image/webp", "image/bmp"]);
+      const supportedExtensions = /\.(jpe?g|png|webp|bmp)$/i;
+      state.enrollFiles = Array.from(files).filter((file) => supportedTypes.has(String(file.type || "").toLowerCase()) || supportedExtensions.test(file.name)).slice(0, 5);
       const previews = byId("enroll-previews");
       previews.replaceChildren();
       state.enrollFiles.forEach((file, index) => {
@@ -393,7 +395,7 @@
       const employeeId = currentEmployeeId();
       const result = byId("enroll-result");
       if (!employeeId) return showResult(result, "Hãy chọn nhân viên trước.", "error");
-      if (state.enrollFiles.length < 3 || state.enrollFiles.length > 5) return showResult(result, "Cần chọn từ 3 đến 5 ảnh JPEG.", "error");
+      if (state.enrollFiles.length < 3 || state.enrollFiles.length > 5) return showResult(result, "Cần chọn từ 3 đến 5 ảnh JPG, PNG, WEBP hoặc BMP.", "error");
       const form = new FormData();
       form.append("employee_id", String(employeeId));
       state.enrollFiles.forEach((file) => form.append("files", file, file.name));
@@ -407,7 +409,9 @@
     }
 
     function setRecognizeFile(file) {
-      state.recognizeFile = file && (file.type === "image/jpeg" || /\.jpe?g$/i.test(file.name)) ? file : null;
+      const supportedTypes = new Set(["image/jpeg", "image/png", "image/webp", "image/bmp"]);
+      const supportedExtensions = /\.(jpe?g|png|webp|bmp)$/i;
+      state.recognizeFile = file && (supportedTypes.has(String(file.type || "").toLowerCase()) || supportedExtensions.test(file.name)) ? file : null;
       const preview = byId("recognize-preview");
       if (preview.dataset.url) URL.revokeObjectURL(preview.dataset.url);
       if (state.recognizeFile) {

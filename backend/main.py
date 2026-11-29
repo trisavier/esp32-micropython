@@ -91,6 +91,12 @@ FACE_TEST_PAGE = FileSystemPath(__file__).resolve().parent / "static" / "face_te
 CAMERA_PREVIEW_PAGE = (
     FileSystemPath(__file__).resolve().parent / "static" / "camera_preview.html"
 )
+ATTENDANCE_REPORT_PAGE = (
+    FileSystemPath(__file__).resolve().parents[1]
+    / "nodered"
+    / "templates"
+    / "attendance_report.html"
+)
 
 BinaryUpload = Annotated[
     UploadFile,
@@ -298,6 +304,12 @@ def camera_preview_page() -> FileResponse:
     return FileResponse(CAMERA_PREVIEW_PAGE, media_type="text/html")
 
 
+@app.get("/attendance-report", include_in_schema=False, response_class=FileResponse)
+def attendance_report_page() -> FileResponse:
+    """Serve the daily attendance report embedded by the Node-RED dashboard."""
+    return FileResponse(ATTENDANCE_REPORT_PAGE, media_type="text/html")
+
+
 def _camera_device_response(response: CameraDeviceResponse) -> Response:
     return Response(
         content=response.body,
@@ -435,7 +447,7 @@ def faces_enroll(
 ) -> dict[str, Any]:
     """Create three to five SFace profiles for one active employee."""
     if not MIN_ENROLLMENT_IMAGES <= len(files) <= MAX_ENROLLMENT_IMAGES:
-        raise FaceValidationError("Enrollment requires between 3 and 5 JPEG files")
+        raise FaceValidationError("Enrollment requires between 3 and 5 image files")
     return _success(enroll_face(employee_id, [_read_upload(file) for file in files]))
 
 
@@ -449,7 +461,7 @@ def faces_recognize(
     correlation_id: Annotated[UUID, Form()],
     file: Annotated[BinaryUpload, File()],
 ) -> dict[str, Any]:
-    """Recognize one JPEG and delegate the result to AttendanceService."""
+    """Recognize one supported image and delegate the result to AttendanceService."""
     metadata = FaceRecognitionMetadata(
         device_id=device_id,
         event_id=event_id,

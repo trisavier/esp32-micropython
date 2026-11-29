@@ -617,7 +617,7 @@ Nút CANCEL/RESET nối giữa GPIO2 và GND, cũng dùng pull-up nội bộ. N�
 camera/preview về nghỉ, tắt LED, xóa ảnh cuối và đưa TFT về `CAMERA READY`; nó
 không xóa attendance mà backend đã ghi. Sau khi camera native deinit, firmware
 ép XCLK GPIO15 xuống LOW; có thể xác nhận qua `camera_clock_stopped=true` ở
-device health. GPIO2 không còn dùng cho buzzer.
+device health.
 
 ## Firmware được chọn
 

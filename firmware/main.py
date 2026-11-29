@@ -24,6 +24,7 @@ import secrets as device_config
 
 from camera_handler import (
     CAPTURE_MODE_PREVIEW,
+    CAPTURE_MODE_TFT_PREVIEW,
     CAPTURE_MODE_RECOGNITION,
     CameraHandler,
 )
@@ -351,7 +352,8 @@ async def _wait_for_finger_release_async(sensor, timeout_ms=10000):
 
 async def _block_next_scan_until_finger_removed(sensor):
     """Never create a second access event while the same finger remains down."""
-    while True:
+    started = _ticks_ms()
+    while _elapsed_ms(started) < 10000:
         try:
             if sensor.get_image() == STATUS_NO_FINGER:
                 return
@@ -359,6 +361,15 @@ async def _block_next_scan_until_finger_removed(sensor):
             await _recover_fingerprint_sensor(sensor, exc)
             return
         await _sleep_ms_async(150)
+    print("[AS608] Finger-release wait timed out; rearming scan")
+
+
+async def _reset_fingerprint_result_ui():
+    """Return the indicators to the ready state after a bounded result delay."""
+    await _sleep_ms_async(FINGERPRINT_RESULT_DISPLAY_SECONDS * 1000)
+    _led_call("off")
+    _tft_call("show_ready")
+    print("[READY] Fingerprint result cleared; both LEDs off")
 
 
 async def _capture_enrollment_sample_async(sensor, slot, timeout_ms=30000):
@@ -406,6 +417,9 @@ async def _recover_fingerprint_sensor(sensor, error):
         print("[AS608] Sensor recovered")
     except Exception as recovery_error:
         print("[AS608] Recovery failed; retrying: {}".format(recovery_error))
+        # Do not leave the red indicator latched when the sensor is temporarily unavailable.
+        _led_call("off")
+        _tft_call("show_ready")
     await _sleep_ms_async(300)
 
 
@@ -420,6 +434,23 @@ async def _connect_fingerprint_mqtt_with_retry(mqtt, wifi):
         except Exception as exc:
             print(
                 "[MQTT] Broker unavailable; retry in {}s: {}".format(
+                    retry_seconds,
+                    exc,
+                )
+            )
+            await asyncio.sleep(retry_seconds)
+            retry_seconds = min(retry_seconds * 2, 30)
+
+
+async def _connect_wifi_with_retry(wifi):
+    """Keep the firmware alive while the hotspot is unavailable."""
+    retry_seconds = 2
+    while True:
+        try:
+            return await wifi.connect()
+        except Exception as exc:
+            print(
+                "[WIFI] Connection failed; retry in {}s: {}".format(
                     retry_seconds,
                     exc,
                 )
@@ -486,10 +517,7 @@ async def _publish_fingerprint_match(sensor, mqtt, wifi, match):
             response.get("message", "TRY AGAIN"),
         )
     await _wait_for_finger_release_async(sensor)
-    await _sleep_ms_async(FINGERPRINT_RESULT_DISPLAY_SECONDS * 1000)
-    _led_call("off")
-    _tft_call("show_ready")
-    print("[READY] Fingerprint result cleared; both LEDs off")
+    await _reset_fingerprint_result_ui()
     return response
 
 
@@ -541,7 +569,7 @@ async def fingerprint_access_once_async(sensor=None, mqtt=None, wifi=None):
                     _led_call("error")
                     _tft_call("show_error", "NOT ENROLLED", "TRY ANOTHER FINGER")
                     await _wait_for_finger_release_async(sensor)
-                    await _sleep_ms_async(120)
+                    await _reset_fingerprint_result_ui()
                     continue
                 return await _publish_fingerprint_match(sensor, mqtt, wifi, match)
             finally:
@@ -603,7 +631,7 @@ async def fingerprint_access_loop_async(sensor=None, mqtt=None, wifi=None):
                     _led_call("error")
                     _tft_call("show_error", "NOT ENROLLED", "TRY ANOTHER FINGER")
                     await _wait_for_finger_release_async(sensor)
-                    await _sleep_ms_async(120)
+                    await _reset_fingerprint_result_ui()
                     continue
                 try:
                     await _publish_fingerprint_match(sensor, mqtt, wifi, match)
@@ -612,6 +640,7 @@ async def fingerprint_access_loop_async(sensor=None, mqtt=None, wifi=None):
                     _led_call("error")
                     _tft_call("show_error", "FINGERPRINT ERROR", str(exc))
                     await _wait_for_finger_release_async(sensor)
+                    await _reset_fingerprint_result_ui()
             finally:
                 _release_device_workflow("fingerprint")
                 if finger_seen:
@@ -1022,11 +1051,11 @@ async def _reset_camera_and_ui(camera, wifi, session_state):
 
 
 async def _show_face_preview(camera, session_state, ui_generation):
-    """Render a short QVGA live view before the VGA recognition capture."""
+    """Render a sharp VGA source scaled to the 320x240 TFT panel."""
     if not TFT_ENABLED or not TFT_SHOW_CAMERA_FRAME:
         return False
 
-    await camera.prepare(CAPTURE_MODE_PREVIEW)
+    await camera.prepare(CAPTURE_MODE_TFT_PREVIEW)
     displayed = False
 
     async def render_frame(frame, size):
@@ -1042,7 +1071,7 @@ async def _show_face_preview(camera, session_state, ui_generation):
         frame_started_ms = _ticks_ms()
         frame_displayed = await camera.process_frame(
             render_frame,
-            capture_mode=CAPTURE_MODE_PREVIEW,
+            capture_mode=CAPTURE_MODE_TFT_PREVIEW,
         )
         if not frame_displayed:
             break
@@ -1602,7 +1631,7 @@ async def device_server_async(wifi=None, mqtt=None, fingerprint_sensor=None):
         "reset_requested": False,
     }
     try:
-        ip_address = await wifi.connect()
+        ip_address = await _connect_wifi_with_retry(wifi)
 
         async def client_connected(reader, writer):
             await _handle_device_connection(
@@ -1697,7 +1726,7 @@ async def configured_services_async():
         WIFI_PASSWORD,
         timeout_seconds=WIFI_TIMEOUT_SECONDS,
     )
-    await shared_wifi.connect()
+    await _connect_wifi_with_retry(shared_wifi)
     shared_mqtt = None
     shared_sensor = None
     if AUTO_START_DEVICE_SERVER or AUTO_START_FINGERPRINT_ACCESS:

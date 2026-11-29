@@ -93,13 +93,35 @@ class WiFiManager:
             return self.wlan.ifconfig()[0]
 
         print("[WIFI] Connecting to SSID={!r}".format(self.ssid))
+        # Clear a previous association attempt before retrying. ESP32-S3 can
+        # otherwise return "sta is connecting" and remain stuck after timeout.
+        try:
+            self.wlan.disconnect()
+        except Exception:
+            pass
+        try:
+            self.wlan.active(False)
+            await _sleep_ms(120)
+            self.wlan.active(True)
+            self._apply_power_mode()
+        except Exception:
+            # Some MicroPython ports do not permit toggling the interface;
+            # continue with the regular disconnect/connect path there.
+            pass
         self.wlan.connect(self.ssid, self._password)
         started = _ticks_ms()
         while not self.wlan.isconnected():
             if _elapsed_ms(started) >= self.timeout_seconds * 1000:
+                status = None
+                status_reader = getattr(self.wlan, "status", None)
+                if status_reader is not None:
+                    try:
+                        status = status_reader()
+                    except Exception:
+                        status = None
                 raise OSError(
-                    "Wi-Fi connection timed out after {} seconds".format(
-                        self.timeout_seconds
+                    "Wi-Fi connection timed out after {} seconds (status={})".format(
+                        self.timeout_seconds, status
                     )
                 )
             await _sleep_ms(200)
