@@ -37,6 +37,8 @@ from fingerprint import (
     STATUS_NO_FINGER,
 )
 from mqtt_client import DeviceMqttClient
+from pca9685_servo import DoorServo
+from pca9685_status_leds import PCA9685StatusLeds
 from status_led import AttendanceStatusLeds
 from tft_display import ILI9341Display, display_smoke_test
 from wifi_manager import WiFiManager
@@ -81,6 +83,13 @@ DOOR_RELAY_ACTIVE_HIGH = bool(
     getattr(device_config, "DOOR_RELAY_ACTIVE_HIGH", True)
 )
 DOOR_UNLOCK_MS = int(getattr(device_config, "DOOR_UNLOCK_MS", 3000))
+DOOR_SERVO_ENABLED = bool(getattr(device_config, "DOOR_SERVO_ENABLED", False))
+DOOR_SERVO_CHANNEL = int(getattr(device_config, "DOOR_SERVO_CHANNEL", 0))
+DOOR_SERVO_CLOSED_ANGLE = int(getattr(device_config, "DOOR_SERVO_CLOSED_ANGLE", 0))
+DOOR_SERVO_OPEN_ANGLE = int(getattr(device_config, "DOOR_SERVO_OPEN_ANGLE", 90))
+DOOR_SERVO_OPEN_MS = int(getattr(device_config, "DOOR_SERVO_OPEN_MS", 3000))
+STATUS_LEDS_ENABLED = bool(getattr(device_config, "STATUS_LEDS_ENABLED", True))
+STATUS_LED_DRIVER = str(getattr(device_config, "STATUS_LED_DRIVER", "gpio"))
 FACE_BUTTON_ENABLED = bool(getattr(device_config, "FACE_BUTTON_ENABLED", True))
 FACE_BUTTON_DEBOUNCE_MS = int(
     getattr(device_config, "FACE_BUTTON_DEBOUNCE_MS", 50)
@@ -122,6 +131,8 @@ _status_leds = None
 _status_leds_failed = False
 _door_lock = None
 _door_lock_failed = False
+_door_servo = None
+_door_servo_failed = False
 _active_device_workflow = None
 
 
@@ -143,15 +154,24 @@ def _release_device_workflow(owner):
 def initialize_status_leds():
     """Initialize two ordinary LEDs without making attendance depend on them."""
     global _status_leds, _status_leds_failed
+    if not STATUS_LEDS_ENABLED:
+        return None
     if _status_leds_failed:
         return None
     if _status_leds is not None:
         return _status_leds
     try:
-        leds = AttendanceStatusLeds()
+        leds = (
+            PCA9685StatusLeds()
+            if STATUS_LED_DRIVER.lower() == "pca9685"
+            else AttendanceStatusLeds()
+        )
         leds.off()
         _status_leds = leds
-        print("[LED] Green=GPIO47 Red=GPIO48 ready")
+        if STATUS_LED_DRIVER.lower() == "pca9685":
+            print("[LED] PCA9685 green=CH1 red=CH2 ready")
+        else:
+            print("[LED] Green=GPIO47 Red=GPIO48 ready")
         return leds
     except Exception as exc:
         _status_leds_failed = True
@@ -197,6 +217,47 @@ def initialize_door_lock():
         _door_lock_failed = True
         print("[DOOR] Relay disabled after safe configuration error: {}".format(exc))
         return None
+
+
+def initialize_door_servo():
+    """Initialize the PCA9685 servo fail-open for attendance services."""
+    global _door_servo, _door_servo_failed
+    if _door_servo_failed or not DOOR_SERVO_ENABLED:
+        return None
+    if _door_servo is not None:
+        return _door_servo
+    try:
+        servo = DoorServo(
+            channel=DOOR_SERVO_CHANNEL,
+            closed_angle=DOOR_SERVO_CLOSED_ANGLE,
+            open_angle=DOOR_SERVO_OPEN_ANGLE,
+            open_ms=DOOR_SERVO_OPEN_MS,
+        )
+        _door_servo = servo
+        print(
+            "[DOOR] PCA9685 servo ready; I2C SDA=GPIO47 SCL=GPIO48 channel={}".format(
+                DOOR_SERVO_CHANNEL
+            )
+        )
+        return servo
+    except Exception as exc:
+        _door_servo_failed = True
+        print("[DOOR] Servo disabled after safe configuration error: {}".format(exc))
+        return None
+
+
+async def _open_door_servo_once():
+    servo = initialize_door_servo()
+    if servo is None or not servo.available:
+        return False
+    try:
+        opened = await servo.open_once(asyncio)
+        if opened:
+            print("[DOOR] Servo opened; state=CLOSED_AFTER_PULSE")
+        return opened
+    except Exception as exc:
+        print("[DOOR] Servo pulse failed; keeping attendance available: {}".format(exc))
+        return False
 
 
 def initialize_tft():
@@ -447,8 +508,11 @@ async def _connect_wifi_with_retry(wifi):
     retry_seconds = 2
     while True:
         try:
+            if not wifi.is_connected():
+                _tft_call("show_connection_status", "CHECKING CONNECTION")
             return await wifi.connect()
         except Exception as exc:
+            _tft_call("show_connection_status", "DISCONNECTED")
             print(
                 "[WIFI] Connection failed; retry in {}s: {}".format(
                     retry_seconds,
@@ -457,6 +521,54 @@ async def _connect_wifi_with_retry(wifi):
             )
             await asyncio.sleep(retry_seconds)
             retry_seconds = min(retry_seconds * 2, 30)
+
+
+async def _server_health_ok(host, port):
+    """Check that FastAPI responds, with bounded nonblocking network waits."""
+    writer = None
+    try:
+        reader, writer = await _wait_for_ms(asyncio.open_connection(host, port), 2000)
+        writer.write(
+            (
+                "GET /api/v1/health HTTP/1.0\r\n"
+                "Host: {}\r\n"
+                "Connection: close\r\n\r\n"
+            ).format(host).encode()
+        )
+        await _wait_for_ms(writer.drain(), 2000)
+        status_line = await _wait_for_ms(reader.readline(), 2000)
+        return b" 200 " in status_line
+    except asyncio.CancelledError:
+        raise
+    except Exception:
+        return False
+    finally:
+        if writer is not None:
+            try:
+                writer.close()
+            except Exception:
+                pass
+
+
+async def _connection_status_loop(wifi, mqtt):
+    """Keep the TFT footer aligned with Wi-Fi, MQTT, and FastAPI health."""
+    host, port, _path = parse_http_url(SERVER_URL)
+    last_status = None
+    checks = 0
+    while True:
+        if not wifi.is_connected() or (mqtt is not None and not mqtt.is_connected()):
+            status = "CHECKING CONNECTION" if checks == 0 else "DISCONNECTED"
+        else:
+            status = (
+                "CONNECTED" if await _server_health_ok(host, port)
+                else "DISCONNECTED"
+            )
+        if status != last_status:
+            _tft_call("show_connection_status", status)
+            last_status = status
+            print("[CONNECTION] {}".format(status))
+        checks += 1
+        await asyncio.sleep(5)
 
 
 async def _publish_fingerprint_match(sensor, mqtt, wifi, match):
@@ -498,14 +610,34 @@ async def _publish_fingerprint_match(sensor, mqtt, wifi, match):
         door_lock = initialize_door_lock()
         if door_lock is not None and door_lock.available:
             result["execution_status"] = "UNLOCKING"
+            _led_call("success")
             _tft_call("show_access_result", result)
             await door_lock.unlock_once()
             result["execution_status"] = "LOCKED_AFTER_PULSE"
             print("[DOOR] Unlock pulse completed; state=LOCKED")
         else:
-            result["execution_status"] = "AUTHORIZED_PENDING_ACTUATOR"
-        _led_call("success")
-        _tft_call("show_access_result", result)
+            servo = initialize_door_servo()
+            if servo is None or not servo.available:
+                result["execution_status"] = "AUTHORIZED_PENDING_ACTUATOR"
+                _led_call("success")
+                _tft_call("show_access_result", result)
+            else:
+                # Show the employee while the door is open; do not wait for
+                # the closing delay before updating the TFT.
+                servo.open()
+                result["execution_status"] = "UNLOCKING"
+                _led_call("success")
+                _tft_call("show_access_result", result)
+                try:
+                    sleep_ms = getattr(asyncio, "sleep_ms", None)
+                    if sleep_ms is not None:
+                        await sleep_ms(servo.open_ms)
+                    else:
+                        await asyncio.sleep(servo.open_ms / 1000)
+                finally:
+                    servo.close()
+                result["execution_status"] = "SERVO_CLOSED_AFTER_PULSE"
+                print("[DOOR] Servo pulse completed; state=CLOSED")
     elif status_value == "COMPLETED" and result.get("access_result") == "DENIED":
         _led_call("error")
         _tft_call("show_access_result", result)
@@ -541,7 +673,7 @@ async def fingerprint_access_once_async(sensor=None, mqtt=None, wifi=None):
         await wifi.connect()
         sensor.initialize()
         await _connect_fingerprint_mqtt_with_retry(mqtt, wifi)
-        poll_task = asyncio.create_task(mqtt.poll_forever())
+        poll_task = asyncio.create_task(mqtt.poll_forever(wifi))
         print("[STAGE9] Place one enrolled finger on AS608 for door access")
         _tft_call("show_message", "FINGERPRINT", "PLACE ENROLLED FINGER")
         while True:
@@ -601,9 +733,17 @@ async def fingerprint_access_loop_async(sensor=None, mqtt=None, wifi=None):
     poll_task = None
     try:
         await wifi.connect()
-        sensor.initialize()
         await _connect_fingerprint_mqtt_with_retry(mqtt, wifi)
-        poll_task = asyncio.create_task(mqtt.poll_forever())
+        poll_task = asyncio.create_task(mqtt.poll_forever(wifi))
+        # Keep the device heartbeat and face service alive while a disconnected
+        # AS608 is being repaired; retry sensor initialization in the background.
+        while True:
+            try:
+                sensor.initialize()
+                break
+            except Exception as exc:
+                print("[AS608] Sensor unavailable; retry in 5s: {}".format(exc))
+                await asyncio.sleep(5)
         print("[STAGE9] AS608 door-access loop ready")
         _tft_call("show_message", "FINGERPRINT", "PLACE ENROLLED FINGER")
         while True:
@@ -794,6 +934,7 @@ def post_recognition(frame, device_id, event_id, correlation_id, server_url):
         "POST {} HTTP/1.1\r\n"
         "Host: {}:{}\r\n"
         "Accept: application/json\r\n"
+        "X-Face-Scan-Region: center\r\n"
         "Content-Type: multipart/form-data; boundary={}\r\n"
         "Content-Length: {}\r\n"
         "Connection: close\r\n\r\n"
@@ -1051,42 +1192,57 @@ async def _reset_camera_and_ui(camera, wifi, session_state):
 
 
 async def _show_face_preview(camera, session_state, ui_generation):
-    """Render a sharp VGA source scaled to the 320x240 TFT panel."""
+    """Render a smaller live preview before the full VGA recognition capture."""
     if not TFT_ENABLED or not TFT_SHOW_CAMERA_FRAME:
         return False
 
     await camera.prepare(CAPTURE_MODE_TFT_PREVIEW)
+    _tft_call("start_camera_preview")
     displayed = False
+    overlay_drawn = False
 
     async def render_frame(frame, size):
+        nonlocal overlay_drawn
         del size
-        rendered = _tft_call("show_jpeg", frame)
+        # Probe only the first live-preview frame; subsequent frames skip the
+        # pixel sampling loop and serial print to keep the preview smooth.
+        rendered = _tft_call("show_jpeg", frame, not overlay_drawn)
         if rendered:
-            _tft_call("show_camera_overlay")
+            if not overlay_drawn:
+                _tft_call("show_camera_overlay")
+                overlay_drawn = True
+            else:
+                _tft_call("draw_scan_region")
         return rendered
 
-    for frame_index in range(FACE_TFT_PREVIEW_FRAMES):
-        if session_state["ui_generation"] != ui_generation:
-            raise CameraSessionCancelled("Camera reset during TFT preview")
-        frame_started_ms = _ticks_ms()
-        frame_displayed = await camera.process_frame(
-            render_frame,
-            capture_mode=CAPTURE_MODE_TFT_PREVIEW,
-        )
-        if not frame_displayed:
-            break
-        displayed = True
-        print(
-            "[TFT] Live preview frame {}/{} render_ms={}".format(
-                frame_index + 1,
-                FACE_TFT_PREVIEW_FRAMES,
-                _elapsed_ms(frame_started_ms),
+    try:
+        for frame_index in range(FACE_TFT_PREVIEW_FRAMES):
+            if session_state["ui_generation"] != ui_generation:
+                raise CameraSessionCancelled("Camera reset during TFT preview")
+            frame_started_ms = _ticks_ms()
+            frame_displayed = await camera.process_frame(
+                render_frame,
+                capture_mode=CAPTURE_MODE_TFT_PREVIEW,
             )
-        )
-        if session_state["ui_generation"] != ui_generation:
-            raise CameraSessionCancelled("Camera reset during TFT preview")
-        if frame_index + 1 < FACE_TFT_PREVIEW_FRAMES:
-            await _sleep_ms_async(FACE_TFT_PREVIEW_INTERVAL_MS)
+            if not frame_displayed:
+                break
+            displayed = True
+            if frame_index == 0 or frame_index + 1 == FACE_TFT_PREVIEW_FRAMES:
+                print(
+                    "[TFT] Live preview frame {}/{} render_ms={}".format(
+                        frame_index + 1,
+                        FACE_TFT_PREVIEW_FRAMES,
+                        _elapsed_ms(frame_started_ms),
+                    )
+                )
+            if session_state["ui_generation"] != ui_generation:
+                raise CameraSessionCancelled("Camera reset during TFT preview")
+            if frame_index + 1 < FACE_TFT_PREVIEW_FRAMES:
+                await _sleep_ms_async(FACE_TFT_PREVIEW_INTERVAL_MS)
+    finally:
+        # Reclaim preview allocations once at the end instead of stalling after
+        # every individual frame across the 8 MB PSRAM heap.
+        gc.collect()
     return displayed
 
 
@@ -1721,6 +1877,7 @@ async def configured_services_async():
     """Run the explicitly enabled face-attendance and fingerprint-access services."""
     initialize_status_leds()
     initialize_tft()
+    _tft_call("show_connection_status", "CHECKING CONNECTION")
     shared_wifi = WiFiManager(
         WIFI_SSID,
         WIFI_PASSWORD,
@@ -1752,6 +1909,7 @@ async def configured_services_async():
         )
     if not tasks:
         return None
+    tasks.append(_connection_status_loop(shared_wifi, shared_mqtt))
     return await asyncio.gather(*tasks)
 
 
@@ -1792,6 +1950,9 @@ def main():
     """Boot entry point; device services run only when explicitly enabled."""
     initialize_status_leds()
     initialize_tft()
+    # Establish a deterministic closed-door position on every boot. This also
+    # prevents a servo from remaining at its last angle after a reset.
+    initialize_door_servo()
     if AUTO_RECOGNIZE_ON_BOOT:
         return run_once()
     if AUTO_START_DEVICE_SERVER or AUTO_START_FINGERPRINT_ACCESS:

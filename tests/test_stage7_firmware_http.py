@@ -225,6 +225,12 @@ class Stage7FirmwareHttpTests(unittest.TestCase):
         self.assertIn(b'name="file"; filename="capture.jpg"', body)
         self.assertTrue(body.endswith(("--{}--\r\n".format(boundary)).encode()))
 
+    def test_device_recognition_requests_center_scan_region(self) -> None:
+        from inspect import getsource
+
+        request_source = getsource(stage7_main.post_recognition)
+        self.assertIn("X-Face-Scan-Region: center", request_source)
+
     def test_http_json_response_can_arrive_in_multiple_chunks(self) -> None:
         body = b'{"success":true,"data":{"attendance_action":"CHECK_IN"},"error":null}'
         response = (
@@ -302,7 +308,7 @@ class Stage7FirmwareHttpTests(unittest.TestCase):
         self.assertEqual([FakeFrameSize.QVGA, FakeFrameSize.VGA], native_camera.frame_sizes)
         self.assertEqual(2, native_camera.reconfigure_count)
         self.assertEqual(2, native_camera.free_count)
-        self.assertEqual(92, native_camera.settings["quality"])
+        self.assertEqual(84, native_camera.settings["quality"])
         self.assertEqual(1, native_camera.settings["sharpness"])
         self.assertEqual(1, native_camera.settings["contrast"])
         self.assertTrue(native_camera.settings["whitebal"])
@@ -311,6 +317,114 @@ class Stage7FirmwareHttpTests(unittest.TestCase):
         asyncio.run(handler.shutdown())
         self.assertFalse(handler.is_active())
         self.assertEqual(1, native_camera.deinit_count)
+
+    def test_tft_preview_to_recognition_skips_redundant_vga_reconfigure_and_per_frame_gc(self) -> None:
+        handler = camera_handler.CameraHandler()
+        native_camera = FakeConfigurableCamera()
+        handler._camera = native_camera
+        handler._capture_mode = camera_handler.CAPTURE_MODE_TFT_PREVIEW
+        handler._frame_size = FakeFrameSize.VGA
+
+        async def consume(_frame, size):
+            return size
+
+        with (
+            patch.object(camera_handler, "FrameSize", FakeFrameSize),
+            patch.object(camera_handler.gc, "collect") as mock_gc,
+        ):
+            asyncio.run(
+                handler.process_frame(
+                    consume,
+                    capture_mode=camera_handler.CAPTURE_MODE_TFT_PREVIEW,
+                )
+            )
+            self.assertEqual(0, mock_gc.call_count)
+            asyncio.run(
+                handler.process_frame(
+                    consume,
+                    capture_mode=camera_handler.CAPTURE_MODE_RECOGNITION,
+                )
+            )
+            self.assertEqual(1, mock_gc.call_count)
+
+        self.assertEqual([], native_camera.frame_sizes)
+        self.assertEqual(0, native_camera.reconfigure_count)
+        self.assertEqual(2, native_camera.free_count)
+
+    def test_camera_initialize_retries_transient_esp_fail(self) -> None:
+        attempts = []
+
+        class FlakyCamera(FakeConfigurableCamera):
+            def __init__(self, **_kwargs):
+                super().__init__()
+                attempts.append(len(attempts) + 1)
+                if len(attempts) == 1:
+                    raise OSError(1, "EPERM: ESP_FAIL")
+
+            def get_sensor_name(self):
+                return "OV5640"
+
+            def get_quality(self):
+                return self.settings["quality"]
+
+            def get_sharpness(self):
+                return self.settings["sharpness"]
+
+            def get_contrast(self):
+                return self.settings["contrast"]
+
+            def get_vflip(self):
+                return True
+
+            def get_hmirror(self):
+                return True
+
+        class FakePixelFormat:
+            JPEG = 4
+
+        class FakeGrabMode:
+            WHEN_EMPTY = 0
+
+        handler = camera_handler.CameraHandler()
+        with (
+            patch.object(camera_handler, "Camera", FlakyCamera),
+            patch.object(camera_handler, "FrameSize", FakeFrameSize),
+            patch.object(camera_handler, "PixelFormat", FakePixelFormat),
+            patch.object(camera_handler, "GrabMode", FakeGrabMode),
+            patch.object(camera_handler, "_sleep_ms", lambda _ms: None),
+        ):
+            handler.initialize(camera_handler.CAPTURE_MODE_TFT_PREVIEW)
+
+        self.assertEqual([1, 2], attempts)
+        self.assertTrue(handler.is_active())
+
+    def test_camera_capture_retries_transient_bad_frame(self) -> None:
+        class FlakyCaptureCamera(FakeNativeCamera):
+            def __init__(self):
+                super().__init__()
+                self.calls = 0
+
+            def capture(self):
+                self.calls += 1
+                if self.calls == 1:
+                    return None
+                if self.calls == 2:
+                    return b"\xff\xd8truncated"
+                return b"\xff\xd8valid-jpeg\xff\xd9"
+
+        handler = camera_handler.CameraHandler()
+        native = FlakyCaptureCamera()
+        handler._camera = native
+
+        async def consume(_frame, size):
+            return size
+
+        with patch.object(camera_handler, "_sleep_ms", lambda _ms: None):
+            size = asyncio.run(handler.process_frame(consume))
+
+        self.assertEqual(len(b"\xff\xd8valid-jpeg\xff\xd9"), size)
+        self.assertEqual(3, native.calls)
+        self.assertEqual(2, native.free_count)  # truncated frame + valid frame
 
     def test_camera_shutdown_explicitly_forces_xclk_gpio_low(self) -> None:
         class FakePin:
@@ -384,10 +498,13 @@ class Stage7FirmwareHttpTests(unittest.TestCase):
             camera.capture_modes,
         )
         self.assertEqual(3, sum(name == "show_jpeg" for name, _args in calls))
+        jpeg_probe_flags = [args[1] for name, args in calls if name == "show_jpeg"]
+        self.assertEqual([True, False, False], jpeg_probe_flags)
         self.assertEqual(
-            3,
+            1,
             sum(name == "show_camera_overlay" for name, _args in calls),
         )
+        self.assertEqual(2, sum(name == "draw_scan_region" for name, _args in calls))
 
     def test_example_config_contains_no_real_wifi_credentials(self) -> None:
         example = (FIRMWARE_DIR / "config.example.py").read_text(encoding="utf-8")
@@ -401,7 +518,7 @@ class Stage7FirmwareHttpTests(unittest.TestCase):
         self.assertIn("CAMERA_HMIRROR = True", source)
         self.assertIn("camera_instance.set_vflip(CAMERA_VFLIP)", source)
         self.assertIn("camera_instance.set_hmirror(CAMERA_HMIRROR)", source)
-        self.assertIn("CAMERA_JPEG_QUALITY = 92", source)
+        self.assertIn("CAMERA_JPEG_QUALITY = 84", source)
         self.assertIn("CAMERA_SHARPNESS = 1", source)
         self.assertIn("CAMERA_CONTRAST = 1", source)
         self.assertIn("camera_instance.set_awb_gain(CAMERA_AWB_GAIN)", source)

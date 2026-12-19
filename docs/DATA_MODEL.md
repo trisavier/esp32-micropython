@@ -27,7 +27,6 @@ Employees
 FaceProfiles
 Devices
 FingerprintCredentials
-RfidCards
 AttendanceEvents
 AccessEvents
 RequestLog
@@ -97,20 +96,7 @@ Script/FastAPI có quyền phù hợp mới truy cập.
 
 `(device_id, finger_id)` phải unique trong toàn sheet.
 
-## 7. `RfidCards` — dự phòng
-
-| Cột | Bắt buộc | Quy tắc |
-| --- | --- | --- |
-| `card_id` | Có | UUID v4, unique. |
-| `employee_id` | Có | Employee tồn tại. |
-| `uid_normalized` | Có | Hex uppercase, không dấu cách/dấu phân cách, unique. |
-| `active` | Có | Boolean. |
-| `created_at` | Có | ISO 8601. |
-
-Worksheet này chỉ được giữ để tương thích cấu trúc cũ. Runtime hiện tại không
-đọc hoặc ghi dữ liệu RFID.
-
-## 8. `AttendanceEvents`
+## 7. `AttendanceEvents`
 
 | Cột | Bắt buộc | Quy tắc |
 | --- | --- | --- |
@@ -130,7 +116,7 @@ Worksheet này chỉ được giữ để tương thích cấu trúc cũ. Runtim
 trong 30 giây và tối đa một CHECK_IN + một CHECK_OUT mỗi employee/ngày trước
 khi append. Gửi lại cùng `event_id` trả event cũ, không tạo row mới.
 
-## 9. `AccessEvents`
+## 8. `AccessEvents`
 
 | Cột | Bắt buộc | Quy tắc |
 | --- | --- | --- |
@@ -149,7 +135,7 @@ một idempotent write. Mỗi lần quét đều ghi `GRANTED` hoặc `DENIED`. 
 được kích relay khi kết quả là `GRANTED`; relay hiện mặc định tắt cho tới khi xác
 nhận nguồn, module relay và GPIO thực tế.
 
-## 10. `RequestLog`
+## 9. `RequestLog`
 
 | Cột | Bắt buộc | Quy tắc |
 | --- | --- | --- |
@@ -162,7 +148,7 @@ Action ghi không có `event_id`, ví dụ create/update employee, kiểm tra
 `request_id` dưới `ScriptLock`. Nếu đã xử lý cùng action, trả lại kết quả cũ;
 nếu request ID đã dùng cho action khác thì trả `REQUEST_ID_CONFLICT`.
 
-## 11. Envelope Apps Script
+## 10. Envelope Apps Script
 
 Mọi response JSON dùng cùng dạng:
 
@@ -190,7 +176,7 @@ Lỗi dùng:
 Không trả token, embedding hàng loạt, stack trace, Spreadsheet ID hoặc Drive ID
 cho client không cần dữ liệu đó.
 
-## 12. Dữ liệu cũ và migration
+## 11. Dữ liệu cũ và migration
 
 Migration sang Google Sheets + Apps Script đã hoàn tất. Mã/schema MySQL cũ đã
 được loại khỏi working tree; lịch sử Git vẫn giữ bản cũ nếu cần đối chiếu. Dữ

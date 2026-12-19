@@ -1,0 +1,4 @@
+.venv/
+libfacedetection.train/
+results/
+__pycache__/

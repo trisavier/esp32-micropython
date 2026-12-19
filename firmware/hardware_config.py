@@ -53,8 +53,9 @@ AS608_BAUDRATE = 57600
 AS608_ESP_RX_PIN = 14
 AS608_ESP_TX_PIN = 38
 
-# Indicators. These are two ordinary active-high LEDs, not a WS2812.
-# Each LED must use its own 220-330 ohm series resistor to GND.
+# Indicators. GPIO47/48 are reassigned to the PCA9685 I2C bus because the
+# board's GPIO19/20 USB pins do not acknowledge the controller reliably.
+# Keep the LED outputs disabled when the servo configuration is enabled.
 GREEN_LED_PIN = 47
 RED_LED_PIN = 48
 LED_ACTIVE_HIGH = True
@@ -68,3 +69,13 @@ CAMERA_RESET_BUTTON_PIN = 2
 # Door actuator is intentionally unassigned until a relay/lock module and a
 # verified safe GPIO are physically connected. Never drive a lock from a GPIO.
 DOOR_RELAY_PIN = None
+
+# PCA9685 servo door simulator. GPIO47/48 were the status LED pins; LEDs are
+# disabled in secrets.py while this compact I2C wiring is in use.
+PCA9685_I2C_ID = 1
+PCA9685_SDA_PIN = 47
+PCA9685_SCL_PIN = 48
+PCA9685_ADDRESS = 0x40
+DOOR_SERVO_CHANNEL = 0
+GREEN_LED_CHANNEL = 1
+RED_LED_CHANNEL = 2

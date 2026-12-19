@@ -173,7 +173,7 @@ function post(action, payload, requestId, token = properties.API_TOKEN) {
 const setup = context.setupSmartAttendance();
 assert.strictEqual(setup.ready, true);
 assert.strictEqual(lockDepth, 0);
-assert.strictEqual(Object.keys(setup.sheets).length, 8);
+assert.strictEqual(Object.keys(setup.sheets).length, 7);
 
 const createRequest = "9feaf388-0c82-4b12-9d8f-a0da16467b81";
 const created = post(

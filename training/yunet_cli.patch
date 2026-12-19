@@ -1,0 +1,58 @@
+diff --git a/yunet_train/cli/train.py b/yunet_train/cli/train.py
+index e1b570b6..67cb8201 100644
+--- a/yunet_train/cli/train.py
++++ b/yunet_train/cli/train.py
+@@ -58,8 +58,12 @@ def parse_args() -> argparse.Namespace:
+     parser.add_argument("--checkpoint-interval", type=int, default=1)
+     parser.add_argument("--eval-interval", type=int, default=100)
+     parser.add_argument("--resume", type=Path, default=None)
++    parser.add_argument("--init-weights", type=Path, default=None,
++                        help="Initialize model weights from a released checkpoint without resuming its optimizer or epoch.")
+     parser.add_argument("--limit-samples", type=int, default=None)
+     parser.add_argument("--eval-limit-samples", type=int, default=None)
++    parser.add_argument("--sample-seed", type=int, default=None,
++                        help="Randomly sample limited train/val records for a diverse, reproducible small run.")
+     parser.add_argument("--no-tensorboard", action="store_true")
+     parser.add_argument("--no-pin-memory", action="store_true")
+     parser.add_argument("--no-persistent-workers", action="store_true")
+@@ -79,6 +83,14 @@ def run_training(args: argparse.Namespace) -> None:
+     _log_run_header(logger, args)
+     device = torch.device(args.device)
+     model = build_yunet(args.variant).to(device)
++    if args.init_weights is not None:
++        if args.resume is not None:
++            raise ValueError("--init-weights and --resume cannot be used together")
++        initial = torch.load(args.init_weights, map_location="cpu", weights_only=False)
++        state_dict = initial.get("state_dict", initial)
++        state_dict = {key.removeprefix("module."): value for key, value in state_dict.items()}
++        model.load_state_dict(state_dict, strict=True)
++        logger(f"initialized_weights path={args.init_weights}")
+     criterion = YuNetCriterion(strides=(8, 16, 32))
+     optimizer = torch.optim.SGD(
+         model.parameters(),
+@@ -124,7 +136,11 @@ def run_training(args: argparse.Namespace) -> None:
+         ),
+     )
+     if args.limit_samples is not None:
+-        dataset.records = dataset.records[: args.limit_samples]
++        if args.sample_seed is None:
++            dataset.records = dataset.records[: args.limit_samples]
++        else:
++            dataset.records = random.Random(args.sample_seed).sample(
++                dataset.records, min(args.limit_samples, len(dataset.records)))
+     logger(f"train_dataset samples={len(dataset)} ann_file={args.ann_file} img_prefix={args.img_prefix}")
+ 
+     data_loader = _build_data_loader(
+@@ -329,7 +345,11 @@ def _build_val_loader(args: argparse.Namespace, device: torch.device) -> DataLoa
+         test_mode=True,
+     )
+     if args.eval_limit_samples is not None:
+-        dataset.records = dataset.records[: args.eval_limit_samples]
++        if args.sample_seed is None:
++            dataset.records = dataset.records[: args.eval_limit_samples]
++        else:
++            dataset.records = random.Random(args.sample_seed + 1).sample(
++                dataset.records, min(args.eval_limit_samples, len(dataset.records)))
+ 
+     return _build_data_loader(
+         dataset,

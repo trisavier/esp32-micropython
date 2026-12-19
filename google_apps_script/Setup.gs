@@ -38,13 +38,6 @@ var SMART_ATTENDANCE_SHEETS = Object.freeze({
     "active",
     "created_at"
   ],
-  RfidCards: [
-    "card_id",
-    "employee_id",
-    "uid_normalized",
-    "active",
-    "created_at"
-  ],
   AttendanceEvents: [
     "event_id",
     "employee_id",

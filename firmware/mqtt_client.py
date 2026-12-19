@@ -106,6 +106,10 @@ class DeviceMqttClient:
         }
         self._last_heartbeat_ms = 0
 
+    def is_connected(self):
+        """Expose the broker link state for the TFT connection indicator."""
+        return self._connected
+
     def _new_client(self):
         factory = self._client_factory
         if factory is None:
@@ -380,11 +384,16 @@ class DeviceMqttClient:
                 )
                 self._pending_command_responses.pop(0)
 
-    async def poll_forever(self):
+    async def poll_forever(self, wifi=None):
         reconnect_delay = 1
         while True:
             try:
+                if wifi is not None and not wifi.is_connected():
+                    self.disconnect()
+                    await wifi.ensure_connected()
                 if not self._connected:
+                    if wifi is not None:
+                        await wifi.ensure_connected()
                     await self.connect_async()
                     reconnect_delay = 1
                 self.poll_once()

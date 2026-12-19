@@ -73,7 +73,9 @@ class FakeLegacyDecoder:
 
     def decode(self, data):
         self.decode_calls.append(data)
-        return memoryview(bytearray(320 * 240 * 2))
+        return memoryview(
+            bytearray(self.kwargs["scale_width"] * self.kwargs["scale_height"] * 2)
+        )
 
 
 class RecordingDisplay(tft.ILI9341Display):
@@ -83,6 +85,19 @@ class RecordingDisplay(tft.ILI9341Display):
 
     def blit_rgb565(self, data, x, y, width, height):
         self.blits.append((data, x, y, width, height))
+
+
+class LayoutRecordingDisplay(tft.ILI9341Display):
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.rectangles = []
+        self.text_lines = []
+
+    def fill_rect(self, x, y, width, height, color):
+        self.rectangles.append((x, y, width, height, color))
+
+    def draw_text(self, text, x, y, color=tft.WHITE, background=tft.BLACK, scale=2):
+        self.text_lines.append((text, x, y, color, background, scale))
 
 
 class TFTDisplayTests(unittest.TestCase):
@@ -167,11 +182,12 @@ class TFTDisplayTests(unittest.TestCase):
         self.assertEqual(1, len(decoder_instances))
         decoder = decoder_instances[0]
         self.assertEqual("RGB565_BE", decoder.kwargs["pixel_format"])
-        self.assertEqual(320, decoder.kwargs["scale_width"])
-        self.assertEqual(240, decoder.kwargs["scale_height"])
+        self.assertEqual(224, decoder.kwargs["scale_width"])
+        self.assertEqual(168, decoder.kwargs["scale_height"])
+        self.assertLess(224 * 168, 320 * 240 // 2)
         self.assertEqual(framebuffer_id, id(display._framebuffer))
         self.assertEqual(2, len(display.blits))
-        self.assertEqual((0, 0, 320, 240), display.blits[-1][1:])
+        self.assertEqual((48, 12, 224, 168), display.blits[-1][1:])
 
     def test_camera_jpeg_supports_legacy_decoder_from_board_firmware(self) -> None:
         decoder_instances = []
@@ -190,7 +206,20 @@ class TFTDisplayTests(unittest.TestCase):
 
         self.assertEqual([jpeg], decoder_instances[0].decode_calls)
         self.assertIsNone(display._framebuffer)
-        self.assertEqual((0, 0, 320, 240), display.blits[-1][1:])
+        self.assertEqual((48, 12, 224, 168), display.blits[-1][1:])
+
+    def test_show_jpeg_can_skip_pixel_probe_and_uses_16kb_spi_chunks(self) -> None:
+        display, spi = self.make_display(
+            decoder_factory=lambda **kwargs: FakeDecoder(kwargs),
+            recording=False,
+        )
+        display.show_jpeg(b"\xff\xd8fast-preview\xff\xd9", probe=False)
+        self.assertIsNone(display._last_pixel_probe)
+        pixel_chunks = [len(chunk) for chunk in spi.writes if len(chunk) > 100]
+        self.assertEqual(
+            [16384, 16384, 16384, 16384, 9728],
+            pixel_chunks,
+        )
 
     def test_vietnamese_names_are_transliterated_for_the_builtin_font(self) -> None:
         self.assertEqual("TRI PHUONG LUAN", tft._ascii_upper("Trí Phương Luân"))
@@ -211,6 +240,74 @@ class TFTDisplayTests(unittest.TestCase):
             "FINGERPRINT",
         )
         display.show_error("NOT_RECOGNIZED", "TRY AGAIN")
+
+    def test_connection_footer_survives_screen_changes_without_covering_preview(self) -> None:
+        display = LayoutRecordingDisplay(
+            spi=FakeSPI(), pin_factory=FakePin, sleep_ms=lambda _ms: None,
+            rotation=1,
+        )
+        display.show_ready()
+        self.assertEqual("CHECKING CONNECTION", display.text_lines[-1][0])
+        before_count = len(display.rectangles)
+        display.show_connection_status("CONNECTED")
+        footer_rects = display.rectangles[before_count:]
+        self.assertIn((0, 222, 320, 18, tft.BG_FOOTER), footer_rects)
+        self.assertTrue(all(y >= 222 for _x, y, _w, _h, _c in footer_rects))
+        self.assertEqual("CONNECTED", display.text_lines[-1][0])
+
+        for render in (
+            lambda: display.show_message("FACE CAMERA", "LOOK AT CAMERA"),
+            display.start_camera_preview,
+            lambda: display.show_attendance_result({"attendance_action": "CHECK_IN"}),
+            lambda: display.show_access_result({"access_result": "GRANTED"}),
+            lambda: display.show_error("CAMERA ERROR", "TRY AGAIN"),
+        ):
+            render()
+            self.assertEqual("CONNECTED", display.text_lines[-1][0])
+
+        display.show_camera_overlay()
+        self.assertIn((0, 188, 320, 34, tft.BG_SURFACE), display.rectangles)
+        display.show_connection_status("DISCONNECTED")
+        self.assertEqual("DISCONNECTED", display.text_lines[-1][0])
+
+    def test_camera_overlay_and_fullscreen_modes_stay_inside_display(self) -> None:
+        for rotation in (1, 0):
+            display, _spi = self.make_display(
+                decoder_factory=lambda **kwargs: FakeDecoder(kwargs),
+                rotation=rotation,
+            )
+            display.show_ready()
+            display.show_message("FINGERPRINT", "PLACE ENROLLED FINGER")
+            display.show_message("RESET CAMERA", "PLEASE WAIT")
+            display.show_attendance_result(
+                {"employee": {"full_name": "Lê Thị Phương", "employee_code": "NV02"}, "attendance_action": "CHECK_OUT"},
+                "FACE",
+            )
+            display.show_access_result(
+                {"access_result": "GRANTED", "full_name": "Trí", "reason": "AUTHORIZED_FINGERPRINT", "execution_status": "UNLOCKING"}
+            )
+            display.show_access_result(
+                {"access_result": "DENIED", "full_name": "UNKNOWN", "reason": "FINGERPRINT_NOT_REGISTERED"}
+            )
+            display.show_error("NOT ENROLLED", "TRY ANOTHER FINGER")
+
+            # After showing a camera JPEG, attendance/error render as overlays.
+            display.start_camera_preview()
+            display.show_jpeg(b"\xff\xd8frame\xff\xd9")
+            self.assertTrue(display._camera_frame_visible)
+            display.show_camera_overlay()
+            display.show_recognizing_overlay()
+            display.show_attendance_result(
+                {"employee": {"full_name": "Nguyễn Minh Trí", "employee_code": "NV01"}, "attendance_action": "CHECK_IN"},
+                "FACE",
+            )
+            display.show_error("NOT_RECOGNIZED", "Face was not recognized.")
+
+    def test_extended_punctuation_glyphs_render_without_fallback(self) -> None:
+        for symbol in ("_", "(", ")", ",", "+", "%", "#", "'", "=", "[", "]"):
+            self.assertIn(symbol, tft._FONT)
+        self.assertEqual("CHECK IN", tft._humanize_label("CHECK_IN"))
+        self.assertEqual("NOT RECOGNIZED", tft._humanize_label("NOT_RECOGNIZED"))
 
     def test_example_config_keeps_unverified_hardware_disabled(self) -> None:
         source = (FIRMWARE_DIR / "config.example.py").read_text(encoding="utf-8")

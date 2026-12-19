@@ -139,9 +139,13 @@ class OpenCVFaceEngine:
             ) from exc
         self._lock = Lock()
 
-    def extract_embedding(self, image_bytes: bytes) -> np.ndarray:
+    def extract_embedding(
+        self, image_bytes: bytes, *, center_region: bool = False
+    ) -> np.ndarray:
         """Decode one supported image and return one normalized SFace embedding."""
         image = _decode_image(image_bytes)
+        if center_region:
+            image = _center_scan_region(image)
         height, width = image.shape[:2]
         with self._lock:
             try:
@@ -213,6 +217,18 @@ def _decode_image(image_bytes: bytes) -> np.ndarray:
     return image
 
 
+def _center_scan_region(image: np.ndarray) -> np.ndarray:
+    """Use the central 70% of each dimension (49% of the image area)."""
+    height, width = image.shape[:2]
+    region_width = max(1, width * 7 // 10)
+    region_height = max(1, height * 7 // 10)
+    left = (width - region_width) // 2
+    top = (height - region_height) // 2
+    return np.ascontiguousarray(
+        image[top : top + region_height, left : left + region_width]
+    )
+
+
 def _normalize_embedding(feature: Any) -> np.ndarray:
     embedding = np.asarray(feature, dtype=np.float32).reshape(-1).copy()
     if embedding.size != EMBEDDING_DIMENSION:
@@ -271,9 +287,13 @@ def get_face_engine() -> OpenCVFaceEngine:
     return OpenCVFaceEngine()
 
 
-def extract_face_embedding(image_bytes: bytes) -> np.ndarray:
+def extract_face_embedding(
+    image_bytes: bytes, *, center_region: bool = False
+) -> np.ndarray:
     """Extraction seam kept small so service tests can avoid real photos."""
-    return get_face_engine().extract_embedding(image_bytes)
+    return get_face_engine().extract_embedding(
+        image_bytes, center_region=center_region
+    )
 
 
 _PROFILE_CACHE_LOCK = RLock()
@@ -456,6 +476,8 @@ def _match_employee(query_embedding: np.ndarray) -> tuple[int, float]:
 def recognize_face(
     metadata: FaceRecognitionMetadata,
     image_bytes: bytes,
+    *,
+    center_region: bool = False,
 ) -> dict[str, Any]:
     """Recognize one face and delegate all attendance rules to AttendanceService."""
     event_id = str(metadata.event_id)
@@ -467,7 +489,10 @@ def recognize_face(
             )
         return existing
 
-    query_embedding = extract_face_embedding(image_bytes)
+    if center_region:
+        query_embedding = extract_face_embedding(image_bytes, center_region=True)
+    else:
+        query_embedding = extract_face_embedding(image_bytes)
     employee_id, confidence = _match_employee(query_embedding)
     result = process_attendance(
         AttendanceEventInput(

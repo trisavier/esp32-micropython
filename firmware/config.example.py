@@ -1,6 +1,6 @@
 WIFI_SSID = "YOUR_WIFI_SSID"
 WIFI_PASSWORD = "YOUR_WIFI_PASSWORD"
-SERVER_URL = "http://YOUR_PC_IP:8000/api/v1/faces/recognize"
+SERVER_URL = "http://xxx.xxx:8000/api/v1/faces/recognize"
 
 DEVICE_ID = "esp32-s3-cam-01"
 WIFI_TIMEOUT_SECONDS = 20
@@ -9,10 +9,10 @@ HTTP_RETRY_COUNT = 2
 
 # Mosquitto must be reachable from the ESP32 on the same LAN.
 # Leave empty to reuse the PC host already present in SERVER_URL.
-MQTT_HOST = ""
+MQTT_HOST = "xxx.xxx"
 MQTT_PORT = 1883
-MQTT_USERNAME = ""
-MQTT_PASSWORD = ""
+MQTT_USERNAME = "xxx.xxx"
+MQTT_PASSWORD = "xxx.xxx"
 MQTT_KEEPALIVE_SECONDS = 30
 FINGERPRINT_RESPONSE_TIMEOUT_SECONDS = 30
 FINGERPRINT_RESULT_DISPLAY_SECONDS = 5
@@ -48,6 +48,16 @@ CAMERA_RESET_BUTTON_DEBOUNCE_MS = 50
 DOOR_RELAY_ENABLED = False
 DOOR_RELAY_ACTIVE_HIGH = True
 DOOR_UNLOCK_MS = 3000
+
+# Optional SG90 door simulation through PCA9685 channel 0.
+# I2C is fixed to SDA=GPIO47 and SCL=GPIO48 on this project board.
+DOOR_SERVO_ENABLED = False
+DOOR_SERVO_CHANNEL = 0
+DOOR_SERVO_CLOSED_ANGLE = 90
+DOOR_SERVO_OPEN_ANGLE = 0
+DOOR_SERVO_OPEN_MS = 3000
+STATUS_LEDS_ENABLED = True
+STATUS_LED_DRIVER = "gpio"
 
 # Starts a local snapshot server; it never captures until the web page asks.
 AUTO_START_DEVICE_SERVER = True

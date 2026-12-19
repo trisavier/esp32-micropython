@@ -84,12 +84,12 @@ class Stage2StorageConfigTests(unittest.TestCase):
             "FaceProfiles",
             "Devices",
             "FingerprintCredentials",
-            "RfidCards",
             "AttendanceEvents",
             "AccessEvents",
             "RequestLog",
         ):
             self.assertIn(sheet_name, setup)
+        self.assertNotIn("RfidCards", setup)
         self.assertEqual(manifest["timeZone"], "Asia/Ho_Chi_Minh")
         self.assertEqual(manifest["runtimeVersion"], "V8")
 

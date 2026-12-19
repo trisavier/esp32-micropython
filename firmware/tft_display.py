@@ -46,7 +46,7 @@ _MADCTL = 0x36
 _PIXFMT = 0x3A
 _IFCTL = 0xF6
 
-# RGB565 colors.
+# Legacy basic RGB565 colors (kept for backwards compatibility and smoke tests).
 BLACK = 0x0000
 WHITE = 0xFFFF
 RED = 0xF800
@@ -60,17 +60,54 @@ DARK_GREEN = 0x0320
 DARK_RED = 0x7800
 DARK_GRAY = 0x4208
 
+# Modern dark-slate UI palette (RGB565, native RGB byte order).
+BG_DARK = 0x0884          # #0B1220 deep midnight navy
+BG_SURFACE = 0x10E6       # #131E33 elevated slate card
+BG_SURFACE_ALT = 0x1948   # #1B2A44 subtle pill / badge fill
+BG_FOOTER = 0x08A5        # #0F172A bottom status bar
+BORDER_SUBTLE = 0x29EB    # #2A3F5F crisp 1px card outline
+TEXT_PRIMARY = 0xFFDF     # #F8FAFC clean off-white
+TEXT_SECONDARY = 0x9517   # #94A3B8 muted slate gray
+ACCENT_CYAN = 0x269D      # #22D3EE primary accent cyan
+ACCENT_BLUE = 0x3C1E      # #3B82F6 royal blue accent
+ACCENT_AMBER = 0xFDE4     # #FBBF24 warm amber highlight
+SUCCESS_BG = 0x0164       # #062E22 deep emerald fill
+SUCCESS_SURFACE = 0x0A26  # #0B4635 emerald header / pill
+SUCCESS_ACCENT = 0x15D0   # #10B981 vivid emerald accent
+SUCCESS_BRIGHT = 0x3693   # #34D399 mint highlight text
+ERROR_BG = 0x2842         # #2F0B12 deep crimson fill
+ERROR_SURFACE = 0x4883    # #4C111E crimson header / pill
+ERROR_ACCENT = 0xEA28     # #EF4444 coral red accent
+ERROR_BRIGHT = 0xFD34     # #FCA5A5 soft rose text
+WARN_BG = 0x3921          # #382408 warm dark amber surface
+
+CONNECTION_BAR_HEIGHT = 18
+_SPI_WRITE_CHUNK_BYTES = 16384
+
 
 # Compact 5x7 glyphs. Each byte is one column, least-significant bit at top.
 # The UI transliterates Vietnamese text and renders uppercase ASCII only.
 _FONT = {
     " ": (0x00, 0x00, 0x00, 0x00, 0x00),
     "!": (0x00, 0x00, 0x5F, 0x00, 0x00),
+    "#": (0x14, 0x7F, 0x14, 0x7F, 0x14),
+    "%": (0x23, 0x13, 0x08, 0x64, 0x62),
+    "&": (0x36, 0x49, 0x55, 0x22, 0x50),
+    "'": (0x00, 0x05, 0x03, 0x00, 0x00),
+    "(": (0x00, 0x1C, 0x22, 0x41, 0x00),
+    ")": (0x00, 0x41, 0x22, 0x1C, 0x00),
+    "*": (0x14, 0x08, 0x3E, 0x08, 0x14),
+    "+": (0x08, 0x08, 0x3E, 0x08, 0x08),
+    ",": (0x00, 0x50, 0x30, 0x00, 0x00),
     "-": (0x08, 0x08, 0x08, 0x08, 0x08),
     ".": (0x00, 0x60, 0x60, 0x00, 0x00),
     "/": (0x20, 0x10, 0x08, 0x04, 0x02),
     ":": (0x00, 0x36, 0x36, 0x00, 0x00),
+    "=": (0x14, 0x14, 0x14, 0x14, 0x14),
     "?": (0x02, 0x01, 0x51, 0x09, 0x06),
+    "[": (0x00, 0x7F, 0x41, 0x41, 0x00),
+    "]": (0x00, 0x41, 0x41, 0x7F, 0x00),
+    "_": (0x40, 0x40, 0x40, 0x40, 0x40),
     "0": (0x3E, 0x51, 0x49, 0x45, 0x3E),
     "1": (0x00, 0x42, 0x7F, 0x40, 0x00),
     "2": (0x42, 0x61, 0x51, 0x49, 0x46),
@@ -109,6 +146,128 @@ _FONT = {
     "Z": (0x61, 0x51, 0x49, 0x45, 0x43),
 }
 
+# 14x14 monochrome bitmap icons. Each tuple entry is one 14-bit row (MSB left).
+_ICON_SIZE = 14
+
+_ICON_FACE = (
+    0b11110000001111,
+    0b10000000000001,
+    0b10000111100001,
+    0b10001000010001,
+    0b00001011010000,
+    0b00001000010000,
+    0b00000111100000,
+    0b00000000000000,
+    0b00011111111000,
+    0b00100000000100,
+    0b10100000000101,
+    0b10000000000001,
+    0b10000000000001,
+    0b11110000001111,
+)
+
+_ICON_FINGERPRINT = (
+    0b00001111110000,
+    0b00110000001100,
+    0b01001111110010,
+    0b01010000001010,
+    0b10100111100101,
+    0b10101000010101,
+    0b10101011010101,
+    0b10101011010101,
+    0b10101011010101,
+    0b10010011001001,
+    0b01001011010010,
+    0b00100100100100,
+    0b00011000011000,
+    0b00000111100000,
+)
+
+_ICON_CHECK = (
+    0b00001111110000,
+    0b00110000001100,
+    0b01000000000010,
+    0b01000000001010,
+    0b10000000011001,
+    0b10000000110001,
+    0b10010001100001,
+    0b10011011000001,
+    0b10001110000001,
+    0b10000100000001,
+    0b01000000000010,
+    0b01000000000010,
+    0b00110000001100,
+    0b00001111110000,
+)
+
+_ICON_CROSS = (
+    0b00001111110000,
+    0b00110000001100,
+    0b01000000000010,
+    0b01001000010010,
+    0b10001100110001,
+    0b10000111100001,
+    0b10000011000001,
+    0b10000011000001,
+    0b10000111100001,
+    0b10001100110001,
+    0b01001000010010,
+    0b01000000000010,
+    0b00110000001100,
+    0b00001111110000,
+)
+
+_ICON_LOCK_OPEN = (
+    0b00001111110000,
+    0b00011000011000,
+    0b00010000001000,
+    0b00000000001000,
+    0b00000000001000,
+    0b00111111111100,
+    0b01000000000010,
+    0b01000011000010,
+    0b01000011000010,
+    0b01000011000010,
+    0b01000000000010,
+    0b01000000000010,
+    0b00111111111100,
+    0b00000000000000,
+)
+
+_ICON_LOCK_CLOSED = (
+    0b00001111110000,
+    0b00011000011000,
+    0b00010000001000,
+    0b00010000001000,
+    0b00010000001000,
+    0b00111111111100,
+    0b01000000000010,
+    0b01000011000010,
+    0b01000011000010,
+    0b01000011000010,
+    0b01000000000010,
+    0b01000000000010,
+    0b00111111111100,
+    0b00000000000000,
+)
+
+_ICON_ALERT = (
+    0b00000011000000,
+    0b00000111100000,
+    0b00001100110000,
+    0b00001000010000,
+    0b00011011011000,
+    0b00010011001000,
+    0b00110011001100,
+    0b00100011000100,
+    0b01100011000110,
+    0b01000000000010,
+    0b11000011000011,
+    0b10000011000001,
+    0b11111111111111,
+    0b01111111111110,
+)
+
 _VIETNAMESE_GROUPS = (
     ("A", "ÀÁẠẢÃÂẦẤẬẨẪĂẰẮẶẲẴàáạảãâầấậẩẫăằắặẳẵ"),
     ("D", "Đđ"),
@@ -118,6 +277,14 @@ _VIETNAMESE_GROUPS = (
     ("U", "ÙÚỤỦŨƯỪỨỰỬỮùúụủũưừứựửữ"),
     ("Y", "ỲÝỴỶỸỳýỵỷỹ"),
 )
+
+_EXECUTION_LABELS = {
+    "AUTHORIZED_PENDING_ACTUATOR": "DOOR AUTHORIZED",
+    "LOCKED_AFTER_PULSE": "DOOR LOCKED",
+    "SERVO_CLOSED_AFTER_PULSE": "DOOR CLOSED",
+    "UNLOCKING": "UNLOCKING DOOR...",
+    "NOT EXECUTED": "ACCESS RECORDED",
+}
 
 
 def _sleep_ms(milliseconds):
@@ -151,8 +318,16 @@ def _ascii_upper(text):
     return "".join(output)
 
 
+def _humanize_label(text):
+    """Turn technical snake_case codes into clean uppercase display labels."""
+    cleaned = _ascii_upper(text).replace("_", " ").strip()
+    while "  " in cleaned:
+        cleaned = cleaned.replace("  ", " ")
+    return cleaned
+
+
 class ILI9341Display:
-    """Minimal ILI9341 driver plus attendance-specific screens."""
+    """Minimal ILI9341 driver plus modern attendance-specific screens."""
 
     def __init__(
         self,
@@ -180,16 +355,19 @@ class ILI9341Display:
             self.preview_x = (self.width - self.preview_width) // 2
             self.preview_y = 0
         else:
-            self.preview_width = self.width
-            self.preview_height = self.height
-            self.preview_x = 0
-            self.preview_y = 0
+            # A 224x168 preview uses about half the landscape panel pixels.
+            self.preview_width = 224
+            self.preview_height = 168
+            self.preview_x = (self.width - self.preview_width) // 2
+            self.preview_y = 12
         self._sleep_ms = sleep_ms or _sleep_ms
         self._decoder_factory = decoder_factory
         self._decoder = None
         self._framebuffer = None
         self._last_pixel_probe = None
         self._initialized = False
+        self._camera_frame_visible = False
+        self._connection_status = "CHECKING CONNECTION"
 
         if pin_factory is None:
             if Pin is None:
@@ -318,7 +496,7 @@ class ILI9341Display:
         if self._backlight is not None:
             self._backlight.value(1)
         self._initialized = True
-        self.fill(BLACK)
+        self.fill(BG_DARK)
         return self
 
     def _madctl_value(self):
@@ -373,8 +551,8 @@ class ILI9341Display:
         self._select()
         try:
             self._dc.value(1)
-            for offset in range(0, len(view), 4096):
-                self._spi.write(view[offset:offset + 4096])
+            for offset in range(0, len(view), _SPI_WRITE_CHUNK_BYTES):
+                self._spi.write(view[offset:offset + _SPI_WRITE_CHUNK_BYTES])
         finally:
             self._deselect()
 
@@ -441,6 +619,71 @@ class ILI9341Display:
     def fill(self, color):
         self.fill_rect(0, 0, self.width, self.height, color)
 
+    def draw_rect_border(self, x, y, width, height, color, thickness=1):
+        """Draw a rectangular outline with the requested border thickness."""
+        if width <= 0 or height <= 0 or thickness <= 0:
+            return
+        self.fill_rect(x, y, width, thickness, color)
+        self.fill_rect(x, y + height - thickness, width, thickness, color)
+        self.fill_rect(x, y, thickness, height, color)
+        self.fill_rect(x + width - thickness, y, thickness, height, color)
+
+    def fill_round_rect(self, x, y, width, height, color, border_color=None):
+        """Draw a sleek beveled-corner rectangle using minimal SPI calls."""
+        if width < 6 or height < 6:
+            self.fill_rect(x, y, width, height, color)
+            return
+        # Fill inner rounded shape with 2px corner chamfer.
+        self.fill_rect(x + 2, y, width - 4, 1, color)
+        self.fill_rect(x + 1, y + 1, width - 2, 1, color)
+        self.fill_rect(x, y + 2, width, height - 4, color)
+        self.fill_rect(x + 1, y + height - 2, width - 2, 1, color)
+        self.fill_rect(x + 2, y + height - 1, width - 4, 1, color)
+        if border_color is not None:
+            self.fill_rect(x + 2, y, width - 4, 1, border_color)
+            self.fill_rect(x + 2, y + height - 1, width - 4, 1, border_color)
+            self.fill_rect(x, y + 2, 1, height - 4, border_color)
+            self.fill_rect(x + width - 1, y + 2, 1, height - 4, border_color)
+            self.fill_rect(x + 1, y + 1, 1, 1, border_color)
+            self.fill_rect(x + width - 2, y + 1, 1, 1, border_color)
+            self.fill_rect(x + 1, y + height - 2, 1, 1, border_color)
+            self.fill_rect(x + width - 2, y + height - 2, 1, 1, border_color)
+
+    def draw_dot(self, x, y, size, color):
+        """Draw a small rounded status indicator dot."""
+        if size <= 3:
+            self.fill_rect(x, y, size, size, color)
+            return
+        self.fill_rect(x + 1, y, size - 2, size, color)
+        self.fill_rect(x, y + 1, size, size - 2, color)
+
+    def draw_icon(self, icon_rows, x, y, color, background, scale=2):
+        """Render one 14x14 monochrome bitmap icon in a single SPI blit."""
+        if scale not in (1, 2):
+            raise ValueError("Icon scale must be 1 or 2")
+        width = _ICON_SIZE * scale
+        height = len(icon_rows) * scale
+        if x < 0 or y < 0 or x + width > self.width or y + height > self.height:
+            return
+        foreground = bytes(((color >> 8) & 0xFF, color & 0xFF))
+        backdrop = bytes(((background >> 8) & 0xFF, background & 0xFF))
+        buffer = bytearray(backdrop * (width * height))
+        top_bit = 1 << (_ICON_SIZE - 1)
+        for row_index, bits in enumerate(icon_rows):
+            if not bits:
+                continue
+            for col_index in range(_ICON_SIZE):
+                if not (bits & (top_bit >> col_index)):
+                    continue
+                px = col_index * scale
+                py = row_index * scale
+                for dy in range(scale):
+                    line_start = ((py + dy) * width + px) * 2
+                    for dx in range(scale):
+                        offset = line_start + dx * 2
+                        buffer[offset:offset + 2] = foreground
+        self.blit_rgb565(buffer, x, y, width, height)
+
     def draw_text(self, text, x, y, color=WHITE, background=BLACK, scale=2):
         """Render one ASCII line into a temporary RGB565 buffer."""
         if scale not in (1, 2, 3):
@@ -473,6 +716,95 @@ class ILI9341Display:
                             buffer[offset:offset + 2] = foreground
         self.blit_rgb565(buffer, x, y, width, height)
 
+    def draw_text_centered(
+        self,
+        text,
+        y,
+        color=TEXT_PRIMARY,
+        background=BG_DARK,
+        scale=2,
+        box_x=0,
+        box_width=None,
+    ):
+        """Center one line horizontally inside ``[box_x, box_x + box_width)``."""
+        if box_width is None:
+            box_width = self.width - box_x
+        rendered = _ascii_upper(text)
+        max_chars = max(0, box_width // (6 * scale))
+        rendered = rendered[:max_chars]
+        if not rendered:
+            return
+        text_width = len(rendered) * 6 * scale
+        x = box_x + max(0, (box_width - text_width) // 2)
+        self.draw_text(rendered, x, y, color, background, scale)
+
+    def _draw_pill(
+        self,
+        text,
+        x,
+        y,
+        width,
+        height,
+        text_color,
+        fill_color,
+        border_color=None,
+        scale=1,
+    ):
+        self.fill_round_rect(x, y, width, height, fill_color, border_color)
+        text_height = 7 * scale
+        text_y = y + max(1, (height - text_height) // 2)
+        self.draw_text_centered(
+            text,
+            text_y,
+            text_color,
+            fill_color,
+            scale=scale,
+            box_x=x + 2,
+            box_width=max(0, width - 4),
+        )
+
+    def _draw_header(self, title, accent_color, header_bg=BG_SURFACE, icon=None):
+        """Render a uniform top header bar with top accent line and divider."""
+        header_h = 44
+        self.fill_rect(0, 0, self.width, header_h, header_bg)
+        self.fill_rect(0, 0, self.width, 3, accent_color)
+        self.fill_rect(0, header_h - 1, self.width, 1, BORDER_SUBTLE)
+        clean_title = _ascii_upper(title)
+        if icon is not None:
+            icon_w = _ICON_SIZE
+            scale = 2 if len(clean_title) * 12 + icon_w + 18 <= self.width else 1
+            text_w = len(clean_title) * 6 * scale
+            total_w = icon_w + 8 + text_w
+            start_x = max(8, (self.width - total_w) // 2)
+            self.draw_icon(
+                icon,
+                start_x,
+                (header_h - _ICON_SIZE) // 2 + 1,
+                accent_color,
+                header_bg,
+                scale=1,
+            )
+            text_y = (header_h - 7 * scale) // 2 + 1
+            self.draw_text(
+                clean_title,
+                start_x + icon_w + 8,
+                text_y,
+                TEXT_PRIMARY,
+                header_bg,
+                scale,
+            )
+        else:
+            scale = 2 if len(clean_title) * 12 + 16 <= self.width else 1
+            text_y = (header_h - 7 * scale) // 2 + 1
+            self.draw_text_centered(
+                clean_title,
+                text_y,
+                TEXT_PRIMARY,
+                header_bg,
+                scale=scale,
+            )
+        return header_h
+
     def _wrap(self, text, max_characters):
         words = _ascii_upper(text).split()
         lines = []
@@ -489,27 +821,244 @@ class ILI9341Display:
             lines.append(current)
         return lines or [""]
 
+    def _draw_connection_status(self):
+        """Reserve the bottom strip for the live server connection state."""
+        y = self.height - CONNECTION_BAR_HEIGHT
+        self.fill_rect(0, y, self.width, CONNECTION_BAR_HEIGHT, BG_FOOTER)
+        self.fill_rect(0, y, self.width, 1, BORDER_SUBTLE)
+        status = self._connection_status
+        color = (
+            SUCCESS_BRIGHT if status == "CONNECTED"
+            else ERROR_ACCENT if status == "DISCONNECTED"
+            else ACCENT_AMBER
+        )
+        dot_color = (
+            SUCCESS_ACCENT if status == "CONNECTED"
+            else ERROR_ACCENT if status == "DISCONNECTED"
+            else ACCENT_AMBER
+        )
+        text_width = len(status) * 6
+        dot_size = 6
+        gap = 6
+        start_x = max(4, (self.width - (dot_size + gap + text_width)) // 2)
+        self.draw_dot(start_x, y + 6, dot_size, dot_color)
+        self.draw_text(status, start_x + dot_size + gap, y + 6, color, BG_FOOTER, 1)
+
+    def show_connection_status(self, status):
+        """Update only the bottom strip, leaving the camera image untouched."""
+        status = str(status or "").upper()
+        if status not in ("CHECKING CONNECTION", "CONNECTED", "DISCONNECTED"):
+            status = "DISCONNECTED"
+        if status == self._connection_status:
+            return
+        self._connection_status = status
+        self._draw_connection_status()
+
     def show_ready(self):
-        self.fill(DARK_BLUE)
+        self._camera_frame_visible = False
+        self.fill_rect(0, 0, self.width, self.height - CONNECTION_BAR_HEIGHT, BG_DARK)
+        self._draw_header("SMART ATTENDANCE", ACCENT_CYAN)
+
         if self.width < self.height:
-            self.draw_text("SMART ATTENDANCE", 24, 42, CYAN, DARK_BLUE, 2)
-            self.draw_text("CAMERA READY", 48, 116, WHITE, DARK_BLUE, 2)
-            self.draw_text("LOOK AT CAMERA", 36, 166, YELLOW, DARK_BLUE, 2)
-            self.draw_text("OR USE FINGERPRINT", 12, 226, WHITE, DARK_BLUE, 2)
+            # 240x320 portrait layout: status pill + two stacked mode cards.
+            self._draw_pill(
+                "SYSTEM READY",
+                46,
+                54,
+                148,
+                22,
+                SUCCESS_BRIGHT,
+                SUCCESS_BG,
+                SUCCESS_ACCENT,
+                scale=1,
+            )
+            card_w = self.width - 24
+            # Face card.
+            self.fill_round_rect(12, 86, card_w, 96, BG_SURFACE, BORDER_SUBTLE)
+            self.fill_rect(14, 86, card_w - 4, 3, ACCENT_CYAN)
+            self.draw_icon(_ICON_FACE, 24, 118, ACCENT_CYAN, BG_SURFACE, scale=2)
+            self.draw_text("FACE ID", 64, 104, TEXT_PRIMARY, BG_SURFACE, 2)
+            self.draw_text("PRESS BUTTON", 64, 130, ACCENT_AMBER, BG_SURFACE, 1)
+            self.draw_text("FOR ATTENDANCE", 64, 146, TEXT_SECONDARY, BG_SURFACE, 1)
+
+            # Fingerprint card.
+            self.fill_round_rect(12, 194, card_w, 96, BG_SURFACE, BORDER_SUBTLE)
+            self.fill_rect(14, 194, card_w - 4, 3, SUCCESS_ACCENT)
+            self.draw_icon(
+                _ICON_FINGERPRINT, 24, 226, SUCCESS_BRIGHT, BG_SURFACE, scale=2
+            )
+            self.draw_text("FINGERPRINT", 64, 212, TEXT_PRIMARY, BG_SURFACE, 2)
+            self.draw_text("TOUCH SENSOR", 64, 238, SUCCESS_BRIGHT, BG_SURFACE, 1)
+            self.draw_text("TO UNLOCK DOOR", 64, 254, TEXT_SECONDARY, BG_SURFACE, 1)
         else:
-            self.draw_text("SMART ATTENDANCE", 58, 36, CYAN, DARK_BLUE, 2)
-            self.draw_text("CAMERA READY", 82, 92, WHITE, DARK_BLUE, 2)
-            self.draw_text("LOOK AT CAMERA", 70, 132, YELLOW, DARK_BLUE, 2)
-            self.draw_text("OR USE FINGERPRINT", 49, 174, WHITE, DARK_BLUE, 2)
+            # 320x240 landscape kiosk layout: status pill + two feature cards.
+            pill_w = 148
+            pill_x = (self.width - pill_w) // 2
+            self.fill_round_rect(pill_x, 52, pill_w, 22, SUCCESS_BG, SUCCESS_ACCENT)
+            ready_label = "SYSTEM READY"
+            group_w = 6 + 6 + len(ready_label) * 6
+            group_x = pill_x + (pill_w - group_w) // 2
+            self.draw_dot(group_x, 60, 6, SUCCESS_ACCENT)
+            self.draw_text(ready_label, group_x + 12, 60, SUCCESS_BRIGHT, SUCCESS_BG, 1)
+
+            card_y = 84
+            card_h = 126
+            card_w = 142
+
+            # Left card: Face attendance.
+            left_x = 12
+            self.fill_round_rect(left_x, card_y, card_w, card_h, BG_SURFACE, BORDER_SUBTLE)
+            self.fill_rect(left_x + 2, card_y, card_w - 4, 3, ACCENT_CYAN)
+            self.draw_icon(
+                _ICON_FACE,
+                left_x + (card_w - 28) // 2,
+                card_y + 12,
+                ACCENT_CYAN,
+                BG_SURFACE,
+                scale=2,
+            )
+            self.draw_text_centered(
+                "FACE ID",
+                card_y + 48,
+                TEXT_PRIMARY,
+                BG_SURFACE,
+                scale=2,
+                box_x=left_x,
+                box_width=card_w,
+            )
+            self.fill_rect(left_x + 18, card_y + 72, card_w - 36, 1, BORDER_SUBTLE)
+            self.draw_text_centered(
+                "PRESS BUTTON",
+                card_y + 82,
+                ACCENT_AMBER,
+                BG_SURFACE,
+                scale=1,
+                box_x=left_x,
+                box_width=card_w,
+            )
+            self.draw_text_centered(
+                "FOR CHECK IN",
+                card_y + 98,
+                TEXT_SECONDARY,
+                BG_SURFACE,
+                scale=1,
+                box_x=left_x,
+                box_width=card_w,
+            )
+
+            # Right card: Fingerprint door access.
+            right_x = 166
+            self.fill_round_rect(right_x, card_y, card_w, card_h, BG_SURFACE, BORDER_SUBTLE)
+            self.fill_rect(right_x + 2, card_y, card_w - 4, 3, SUCCESS_ACCENT)
+            self.draw_icon(
+                _ICON_FINGERPRINT,
+                right_x + (card_w - 28) // 2,
+                card_y + 12,
+                SUCCESS_BRIGHT,
+                BG_SURFACE,
+                scale=2,
+            )
+            self.draw_text_centered(
+                "FINGER",
+                card_y + 48,
+                TEXT_PRIMARY,
+                BG_SURFACE,
+                scale=2,
+                box_x=right_x,
+                box_width=card_w,
+            )
+            self.fill_rect(right_x + 18, card_y + 72, card_w - 36, 1, BORDER_SUBTLE)
+            self.draw_text_centered(
+                "TOUCH SENSOR",
+                card_y + 82,
+                SUCCESS_BRIGHT,
+                BG_SURFACE,
+                scale=1,
+                box_x=right_x,
+                box_width=card_w,
+            )
+            self.draw_text_centered(
+                "UNLOCK DOOR",
+                card_y + 98,
+                TEXT_SECONDARY,
+                BG_SURFACE,
+                scale=1,
+                box_x=right_x,
+                box_width=card_w,
+            )
+        self._draw_connection_status()
 
     def show_message(self, title, message, color=CYAN):
-        self.fill(BLACK)
-        self.fill_rect(0, 0, self.width, 40, color)
-        self.draw_text(title, 10, 12, BLACK, color, 2)
-        y = 68
-        for line in self._wrap(message, 25)[:5]:
-            self.draw_text(line, 10, y, WHITE, BLACK, 2)
-            y += 30
+        self._camera_frame_visible = False
+        upper_title = _ascii_upper(title)
+        if "RESET" in upper_title:
+            accent = ACCENT_AMBER
+            icon = _ICON_ALERT
+            icon_color = ACCENT_AMBER
+        elif "FINGER" in upper_title:
+            accent = SUCCESS_ACCENT
+            icon = _ICON_FINGERPRINT
+            icon_color = SUCCESS_BRIGHT
+        elif "FACE" in upper_title or "CAMERA" in upper_title:
+            accent = ACCENT_CYAN
+            icon = _ICON_FACE
+            icon_color = ACCENT_CYAN
+        else:
+            accent = ACCENT_CYAN if color == CYAN else color
+            icon = None
+            icon_color = accent
+
+        content_h = self.height - CONNECTION_BAR_HEIGHT
+        self.fill_rect(0, 0, self.width, content_h, BG_DARK)
+        header_h = self._draw_header(upper_title, accent, BG_SURFACE)
+
+        card_x = 14
+        card_y = header_h + 14
+        card_w = self.width - 28
+        card_h = content_h - card_y - 14
+        self.fill_round_rect(card_x, card_y, card_w, card_h, BG_SURFACE, BORDER_SUBTLE)
+        self.fill_rect(card_x, card_y + 2, 4, card_h - 4, accent)
+
+        text_top = card_y + 18
+        if icon is not None and card_h >= 110:
+            self.draw_icon(
+                icon,
+                card_x + (card_w - 28) // 2,
+                card_y + 14,
+                icon_color,
+                BG_SURFACE,
+                scale=2,
+            )
+            self.fill_rect(card_x + 36, card_y + 52, card_w - 72, 1, BORDER_SUBTLE)
+            text_top = card_y + 62
+
+        inner_w = card_w - 24
+        max_chars_s2 = max(1, inner_w // 12)
+        lines_s2 = self._wrap(message, max_chars_s2)
+        available_h = (card_y + card_h - 12) - text_top
+        if len(lines_s2) <= 2 and len(lines_s2) * 24 <= available_h:
+            scale = 2
+            line_step = 24
+            lines = lines_s2
+        else:
+            scale = 1
+            line_step = 16
+            lines = self._wrap(message, max(1, inner_w // 6))[:4]
+
+        block_h = len(lines) * line_step - (line_step - 7 * scale)
+        y = text_top + max(0, (available_h - block_h) // 2)
+        for line in lines:
+            self.draw_text_centered(
+                line,
+                y,
+                TEXT_PRIMARY,
+                BG_SURFACE,
+                scale=scale,
+                box_x=card_x + 12,
+                box_width=inner_w,
+            )
+            y += line_step
+        self._draw_connection_status()
 
     def _make_decoder(self):
         kwargs = {
@@ -532,7 +1081,25 @@ class ILI9341Display:
             ) from exc
         return jpeg.Decoder(**kwargs)
 
-    def show_jpeg(self, jpeg_data):
+    def start_camera_preview(self):
+        """Clear the previous UI once and frame the live camera viewport."""
+        self._camera_frame_visible = False
+        self.fill_rect(0, 0, self.width, self.height - CONNECTION_BAR_HEIGHT, BG_DARK)
+        # Subtle recessed frame around the 224x168 camera preview area.
+        fx = max(0, self.preview_x - 2)
+        fy = max(0, self.preview_y - 2)
+        fw = min(self.width - fx, self.preview_width + 4)
+        fh = min(self.height - CONNECTION_BAR_HEIGHT - fy, self.preview_height + 4)
+        self.draw_rect_border(fx, fy, fw, fh, BORDER_SUBTLE, 2)
+        if self.width > self.preview_width + 40:
+            # Subtle side accent rails in the landscape margins.
+            self.fill_rect(14, self.preview_y + 34, 3, 100, BG_SURFACE_ALT)
+            self.fill_rect(14, self.preview_y + 68, 3, 32, ACCENT_CYAN)
+            self.fill_rect(self.width - 17, self.preview_y + 34, 3, 100, BG_SURFACE_ALT)
+            self.fill_rect(self.width - 17, self.preview_y + 68, 3, 32, ACCENT_CYAN)
+        self._draw_connection_status()
+
+    def show_jpeg(self, jpeg_data, probe=True):
         """Scale one camera JPEG to the aspect-correct preview region."""
         if self._decoder is None:
             self._decoder = self._make_decoder()
@@ -570,27 +1137,28 @@ class ILI9341Display:
                     )
                 )
 
-        # Sample the decoded frame before SPI transfer. This is inexpensive and
-        # distinguishes a real image from an all-white/all-black decoder output
-        # when diagnosing a physical TFT that remains blank.
-        step = max(2, (len(pixels) // 64) & ~1)
-        samples = []
-        for offset in range(0, len(pixels) - 1, step):
-            samples.append((pixels[offset] << 8) | pixels[offset + 1])
-            if len(samples) >= 64:
-                break
-        self._last_pixel_probe = (
-            min(samples),
-            max(samples),
-            len(set(samples)),
-        )
-        print(
-            "[TFT] RGB565 min={:04X} max={:04X} unique={}".format(
-                self._last_pixel_probe[0],
-                self._last_pixel_probe[1],
-                self._last_pixel_probe[2],
+        if probe:
+            # Sample the decoded frame before SPI transfer. This is inexpensive
+            # for single shots and distinguishes a real image from an all-white
+            # or all-black decoder output when diagnosing a blank TFT.
+            step = max(2, (len(pixels) // 64) & ~1)
+            samples = []
+            for offset in range(0, len(pixels) - 1, step):
+                samples.append((pixels[offset] << 8) | pixels[offset + 1])
+                if len(samples) >= 64:
+                    break
+            self._last_pixel_probe = (
+                min(samples),
+                max(samples),
+                len(set(samples)),
             )
-        )
+            print(
+                "[TFT] RGB565 min={:04X} max={:04X} unique={}".format(
+                    self._last_pixel_probe[0],
+                    self._last_pixel_probe[1],
+                    self._last_pixel_probe[2],
+                )
+            )
         self.blit_rgb565(
             pixels,
             self.preview_x,
@@ -598,23 +1166,56 @@ class ILI9341Display:
             self.preview_width,
             self.preview_height,
         )
+        self._camera_frame_visible = True
 
-    def _show_camera_overlay(self, text):
+    def draw_scan_region(self, color=ACCENT_CYAN):
+        """Draw crisp L-shaped viewfinder corner brackets over the face region."""
+        region_width = self.preview_width * 7 // 10
+        region_height = self.preview_height * 7 // 10
+        rx = self.preview_x + (self.preview_width - region_width) // 2
+        ry = self.preview_y + (self.preview_height - region_height) // 2
+        arm = 22
+        thick = 3
+        # Top-left bracket.
+        self.fill_rect(rx, ry, arm, thick, color)
+        self.fill_rect(rx, ry, thick, arm, color)
+        # Top-right bracket.
+        self.fill_rect(rx + region_width - arm, ry, arm, thick, color)
+        self.fill_rect(rx + region_width - thick, ry, thick, arm, color)
+        # Bottom-left bracket.
+        self.fill_rect(rx, ry + region_height - thick, arm, thick, color)
+        self.fill_rect(rx, ry + region_height - arm, thick, arm, color)
+        # Bottom-right bracket.
+        self.fill_rect(
+            rx + region_width - arm, ry + region_height - thick, arm, thick, color
+        )
+        self.fill_rect(
+            rx + region_width - thick, ry + region_height - arm, thick, arm, color
+        )
+
+    def _show_camera_overlay(self, text, accent=ACCENT_CYAN):
+        self.draw_scan_region(color=accent)
         overlay_y = (
             self.preview_y + self.preview_height
             if self.width < self.height
-            else self.height - 34
+            else self.height - CONNECTION_BAR_HEIGHT - 34
         )
-        text_x = max(0, (self.width - len(text) * 12) // 2)
-        self.fill_rect(0, overlay_y, self.width, 34, DARK_BLUE)
-        self.draw_text(text, text_x, overlay_y + 9, WHITE, DARK_BLUE, 2)
+        self.fill_rect(0, overlay_y, self.width, 34, BG_SURFACE)
+        self.fill_rect(0, overlay_y, self.width, 2, accent)
+        clean = _ascii_upper(text)
+        text_w = len(clean) * 12
+        dot_size = 8
+        gap = 10
+        start_x = max(8, (self.width - (dot_size + gap + text_w)) // 2)
+        self.draw_dot(start_x, overlay_y + 14, dot_size, accent)
+        self.draw_text(clean, start_x + dot_size + gap, overlay_y + 10, TEXT_PRIMARY, BG_SURFACE, 2)
 
     def show_camera_overlay(self):
         """Keep the live face visible while guiding the operator."""
-        self._show_camera_overlay("LOOK AT CAMERA")
+        self._show_camera_overlay("FACE IN BOX", accent=ACCENT_CYAN)
 
     def show_recognizing_overlay(self):
-        self._show_camera_overlay("RECOGNIZING...")
+        self._show_camera_overlay("RECOGNIZING...", accent=ACCENT_AMBER)
 
     def show_attendance_result(self, result, source="FACE"):
         employee = result.get("employee") or {}
@@ -625,47 +1226,319 @@ class ILI9341Display:
             or result.get("employee_code")
             or "UNKNOWN"
         )
-        action = result.get("attendance_action") or "COMPLETED"
-        background = DARK_GREEN
-        footer_y = self.preview_height if self.width < self.height else self.height - 76
-        footer_height = self.height - footer_y
-        self.fill_rect(0, footer_y, self.width, footer_height, background)
-        if self.width < self.height:
-            name_y = footer_y + 12
-            action_y = footer_y + 48
-            source_y = footer_y + 82
+        emp_code = employee.get("employee_code") or result.get("employee_code") or ""
+        raw_action = _ascii_upper(result.get("attendance_action") or "COMPLETED")
+        action_label = _humanize_label(raw_action)
+        is_checkout = "OUT" in raw_action
+        badge_bg = WARN_BG if is_checkout else SUCCESS_SURFACE
+        badge_border = ACCENT_AMBER if is_checkout else SUCCESS_ACCENT
+        badge_fg = ACCENT_AMBER if is_checkout else SUCCESS_BRIGHT
+        source_text = _humanize_label(source)
+
+        if self._camera_frame_visible:
+            # Compact emerald overlay below the captured face photo.
+            footer_y = self.preview_height if self.width < self.height else self.height - 76
+            footer_height = self.height - CONNECTION_BAR_HEIGHT - footer_y
+            self.fill_rect(0, footer_y, self.width, footer_height, SUCCESS_BG)
+            self.fill_rect(0, footer_y, self.width, 3, SUCCESS_ACCENT)
+            self.fill_rect(0, footer_y, 5, footer_height, SUCCESS_ACCENT)
+
+            if self.width < self.height:
+                self.draw_icon(_ICON_CHECK, 12, footer_y + 16, SUCCESS_BRIGHT, SUCCESS_BG, scale=2)
+                self.draw_text(name, 48, footer_y + 18, TEXT_PRIMARY, SUCCESS_BG, 2)
+                self._draw_pill(
+                    action_label,
+                    14,
+                    footer_y + 54,
+                    124,
+                    24,
+                    badge_fg,
+                    badge_bg,
+                    badge_border,
+                    scale=1,
+                )
+                self.draw_text(
+                    source_text,
+                    14,
+                    footer_y + 88,
+                    ACCENT_CYAN,
+                    SUCCESS_BG,
+                    1,
+                )
+            else:
+                self.draw_icon(
+                    _ICON_CHECK,
+                    11,
+                    footer_y + (footer_height - 28) // 2 + 1,
+                    SUCCESS_BRIGHT,
+                    SUCCESS_BG,
+                    scale=2,
+                )
+                clean_name = _ascii_upper(name)
+                name_scale = 2 if len(clean_name) <= 21 else 1
+                self.draw_text(
+                    clean_name,
+                    46,
+                    footer_y + (8 if name_scale == 2 else 12),
+                    TEXT_PRIMARY,
+                    SUCCESS_BG,
+                    name_scale,
+                )
+                pill_w = min(132, max(82, len(action_label) * 6 + 18))
+                self._draw_pill(
+                    action_label,
+                    46,
+                    footer_y + 31,
+                    pill_w,
+                    19,
+                    badge_fg,
+                    badge_bg,
+                    badge_border,
+                    scale=1,
+                )
+                meta_text = (
+                    "{} - {}".format(_ascii_upper(emp_code), source_text)
+                    if emp_code
+                    else source_text
+                )
+                meta_x = max(46 + pill_w + 8, self.width - len(meta_text) * 6 - 10)
+                if meta_x + 12 < self.width:
+                    self.draw_text(
+                        meta_text,
+                        meta_x,
+                        footer_y + 37,
+                        ACCENT_CYAN,
+                        SUCCESS_BG,
+                        1,
+                    )
         else:
-            name_y = footer_y + 6
-            action_y = footer_y + 34
-            source_y = footer_y + 58
-        self.draw_text(name, 8, name_y, WHITE, background, 2)
-        self.draw_text(action, 8, action_y, YELLOW, background, 2)
-        source_text = _ascii_upper(source)
-        source_x = max(8, self.width - len(source_text) * 6 - 8)
-        self.draw_text(source_text, source_x, source_y, CYAN, background, 1)
+            # Full-screen polished attendance confirmation card.
+            content_h = self.height - CONNECTION_BAR_HEIGHT
+            self.fill_rect(0, 0, self.width, content_h, BG_DARK)
+            header_h = self._draw_header(
+                "ATTENDANCE OK",
+                SUCCESS_ACCENT,
+                SUCCESS_SURFACE,
+                icon=_ICON_CHECK,
+            )
+            card_x = 14
+            card_y = header_h + 12
+            card_w = self.width - 28
+            card_h = content_h - card_y - 12
+            self.fill_round_rect(card_x, card_y, card_w, card_h, BG_SURFACE, SUCCESS_ACCENT)
+            self.fill_rect(card_x, card_y + 2, 4, card_h - 4, SUCCESS_ACCENT)
+
+            clean_name = _ascii_upper(name)
+            name_scale = 2 if len(clean_name) * 12 <= card_w - 24 else 1
+            self.draw_text_centered(
+                clean_name,
+                card_y + 18,
+                TEXT_PRIMARY,
+                BG_SURFACE,
+                scale=name_scale,
+                box_x=card_x + 8,
+                box_width=card_w - 16,
+            )
+            self.fill_rect(card_x + 20, card_y + 46, card_w - 40, 1, BORDER_SUBTLE)
+
+            pill_w = min(card_w - 40, max(136, len(action_label) * 12 + 28))
+            pill_x = card_x + (card_w - pill_w) // 2
+            self._draw_pill(
+                action_label,
+                pill_x,
+                card_y + 58,
+                pill_w,
+                32,
+                badge_fg,
+                badge_bg,
+                badge_border,
+                scale=2 if len(action_label) * 12 + 16 <= pill_w else 1,
+            )
+
+            footer_meta = (
+                "ID: {}  |  {}".format(_ascii_upper(emp_code), source_text).replace("|", "/")
+                if emp_code
+                else "SOURCE: {}".format(source_text)
+            )
+            self.draw_text_centered(
+                footer_meta,
+                card_y + card_h - 24,
+                TEXT_SECONDARY,
+                BG_SURFACE,
+                scale=1,
+                box_x=card_x + 8,
+                box_width=card_w - 16,
+            )
+        self._draw_connection_status()
 
     def show_access_result(self, result):
         """Render a fingerprint GRANTED/DENIED decision without attendance text."""
+        self._camera_frame_visible = False
         granted = str(result.get("access_result") or "DENIED").upper() == "GRANTED"
-        background = DARK_GREEN if granted else DARK_RED
+        header_bg = SUCCESS_SURFACE if granted else ERROR_SURFACE
+        accent = SUCCESS_ACCENT if granted else ERROR_ACCENT
+        highlight = SUCCESS_BRIGHT if granted else ERROR_BRIGHT
+        icon = _ICON_LOCK_OPEN if granted else _ICON_LOCK_CLOSED
+
         employee_name = result.get("full_name") or "UNKNOWN"
         title = "ACCESS GRANTED" if granted else "ACCESS DENIED"
-        reason = result.get("reason") or "UNKNOWN"
-        execution = result.get("execution_status") or "NOT EXECUTED"
-        self.fill(background)
-        self.draw_text(title, 58 if granted else 70, 42, WHITE, background, 2)
-        self.draw_text(employee_name, 16, 92, YELLOW, background, 2)
-        self.draw_text(reason, 16, 132, CYAN, background, 1)
-        self.draw_text(execution, 16, 162, WHITE, background, 1)
-        self.draw_text("FINGERPRINT", 124, 205, WHITE, background, 1)
+        reason = _humanize_label(result.get("reason") or "UNKNOWN")
+        raw_execution = _ascii_upper(result.get("execution_status") or "NOT EXECUTED")
+        execution = _EXECUTION_LABELS.get(raw_execution, _humanize_label(raw_execution))
+
+        content_h = self.height - CONNECTION_BAR_HEIGHT
+        self.fill_rect(0, 0, self.width, content_h, BG_DARK)
+        header_h = self._draw_header(title, accent, header_bg, icon=icon)
+
+        card_x = 14
+        card_y = header_h + 10
+        card_w = self.width - 28
+        card_h = content_h - card_y - 30
+        self.fill_round_rect(card_x, card_y, card_w, card_h, BG_SURFACE, accent)
+        self.fill_rect(card_x, card_y + 2, 4, card_h - 4, accent)
+
+        clean_name = _ascii_upper(employee_name)
+        name_scale = 2 if len(clean_name) * 12 <= card_w - 24 else 1
+        self.draw_text_centered(
+            clean_name,
+            card_y + 14,
+            ACCENT_AMBER if granted else TEXT_PRIMARY,
+            BG_SURFACE,
+            scale=name_scale,
+            box_x=card_x + 8,
+            box_width=card_w - 16,
+        )
+        self.fill_rect(card_x + 20, card_y + 40, card_w - 40, 1, BORDER_SUBTLE)
+
+        self.draw_text_centered(
+            reason,
+            card_y + 52,
+            highlight,
+            BG_SURFACE,
+            scale=1,
+            box_x=card_x + 10,
+            box_width=card_w - 20,
+        )
+
+        pill_w = min(card_w - 36, max(136, len(execution) * 6 + 24))
+        pill_x = card_x + (card_w - pill_w) // 2
+        self._draw_pill(
+            execution,
+            pill_x,
+            card_y + card_h - 32,
+            pill_w,
+            22,
+            TEXT_PRIMARY,
+            BG_SURFACE_ALT,
+            BORDER_SUBTLE,
+            scale=1,
+        )
+
+        self.draw_text_centered(
+            "FINGERPRINT ACCESS",
+            content_h - 18,
+            TEXT_SECONDARY,
+            BG_DARK,
+            scale=1,
+        )
+        self._draw_connection_status()
 
     def show_error(self, code, message=""):
-        footer_y = self.preview_height if self.width < self.height else self.height - 76
-        footer_height = self.height - footer_y
-        self.fill_rect(0, footer_y, self.width, footer_height, DARK_RED)
-        self.draw_text(code or "ERROR", 8, footer_y + 12, WHITE, DARK_RED, 2)
-        lines = self._wrap(message or "TRY AGAIN", 48)
-        self.draw_text(lines[0], 8, footer_y + 50, YELLOW, DARK_RED, 1)
+        clean_code = _humanize_label(code or "ERROR")
+        clean_msg = _ascii_upper(message or "TRY AGAIN")
+
+        if self._camera_frame_visible:
+            # Compact crimson overlay preserving the captured camera image above.
+            footer_y = self.preview_height if self.width < self.height else self.height - 76
+            footer_height = self.height - CONNECTION_BAR_HEIGHT - footer_y
+            self.fill_rect(0, footer_y, self.width, footer_height, ERROR_BG)
+            self.fill_rect(0, footer_y, self.width, 3, ERROR_ACCENT)
+            self.fill_rect(0, footer_y, 5, footer_height, ERROR_ACCENT)
+            self.draw_icon(
+                _ICON_CROSS,
+                11,
+                footer_y + (footer_height - 28) // 2 + 1,
+                ERROR_ACCENT,
+                ERROR_BG,
+                scale=2,
+            )
+            title_max_w = self.width - 54
+            title_scale = 2 if len(clean_code) * 12 <= title_max_w else 1
+            self.draw_text(
+                clean_code,
+                46,
+                footer_y + (8 if title_scale == 2 else 11),
+                TEXT_PRIMARY,
+                ERROR_BG,
+                title_scale,
+            )
+            lines = self._wrap(clean_msg, max(1, title_max_w // 6))
+            self.draw_text(lines[0], 46, footer_y + 35, ERROR_BRIGHT, ERROR_BG, 1)
+            if len(lines) > 1 and footer_height >= 56:
+                self.draw_text(lines[1], 46, footer_y + 46, TEXT_SECONDARY, ERROR_BG, 1)
+        else:
+            # Full-screen error card when no camera frame is shown.
+            content_h = self.height - CONNECTION_BAR_HEIGHT
+            self.fill_rect(0, 0, self.width, content_h, BG_DARK)
+            header_h = self._draw_header(
+                clean_code,
+                ERROR_ACCENT,
+                ERROR_SURFACE,
+                icon=_ICON_CROSS,
+            )
+            card_x = 14
+            card_y = header_h + 14
+            card_w = self.width - 28
+            card_h = content_h - card_y - 14
+            self.fill_round_rect(card_x, card_y, card_w, card_h, BG_SURFACE, ERROR_ACCENT)
+            self.fill_rect(card_x, card_y + 2, 4, card_h - 4, ERROR_ACCENT)
+            self.draw_icon(
+                _ICON_ALERT,
+                card_x + (card_w - 28) // 2,
+                card_y + 14,
+                ERROR_ACCENT,
+                BG_SURFACE,
+                scale=2,
+            )
+            self.fill_rect(card_x + 36, card_y + 52, card_w - 72, 1, BORDER_SUBTLE)
+            inner_w = card_w - 24
+            show_hint = "TRY" not in clean_msg
+            text_top = card_y + 62
+            text_bottom = card_y + card_h - (28 if show_hint else 14)
+            available_h = max(16, text_bottom - text_top)
+            lines_s2 = self._wrap(clean_msg, max(1, inner_w // 12))
+            if len(lines_s2) <= 2 and len(lines_s2) * 24 <= available_h:
+                scale = 2
+                line_step = 24
+                lines = lines_s2
+            else:
+                scale = 1
+                line_step = 16
+                lines = self._wrap(clean_msg, max(1, inner_w // 6))[:3]
+            block_h = len(lines) * line_step - (line_step - 7 * scale)
+            y = text_top + max(0, (available_h - block_h) // 2)
+            for index, line in enumerate(lines):
+                self.draw_text_centered(
+                    line,
+                    y,
+                    ERROR_BRIGHT if index == 0 else TEXT_PRIMARY,
+                    BG_SURFACE,
+                    scale=scale,
+                    box_x=card_x + 12,
+                    box_width=inner_w,
+                )
+                y += line_step
+            if show_hint:
+                self.draw_text_centered(
+                    "PLEASE TRY AGAIN",
+                    card_y + card_h - 22,
+                    TEXT_SECONDARY,
+                    BG_SURFACE,
+                    scale=1,
+                    box_x=card_x + 12,
+                    box_width=inner_w,
+                )
+        self._draw_connection_status()
 
 
 def display_smoke_test(display=None):

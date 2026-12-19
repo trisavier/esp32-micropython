@@ -1,0 +1,53 @@
+{
+  "description": "YuNet_n face detector, full WIDER FACE training from random initialization",
+  "source_repository": "https://github.com/ShiqiYu/libfacedetection.train",
+  "source_commit": "dca340aa082c71081a68d17db8e58b33a58a914b",
+  "model": {
+    "variant": "yunet_n",
+    "image_size": 640,
+    "min_face_size": 10.0,
+    "initialization": "random",
+    "init_weights": null,
+    "resume": null
+  },
+  "dataset": {
+    "name": "WIDER FACE with repository labelv2 annotations",
+    "train_ann_file": "data/widerface/labelv2/train/labelv2.txt",
+    "train_image_dir": "data/widerface/WIDER_train/images",
+    "val_ann_file": "data/widerface/labelv2/val/labelv2.txt",
+    "val_image_dir": "data/widerface/WIDER_val/images",
+    "limit_samples": null,
+    "eval_limit_samples": null
+  },
+  "training": {
+    "epochs": 640,
+    "batch_size": 16,
+    "workers": 2,
+    "prefetch_factor": 1,
+    "device": "cuda",
+    "pin_memory": true,
+    "optimizer": "SGD",
+    "learning_rate": 0.01,
+    "momentum": 0.9,
+    "weight_decay": 0.0005,
+    "scheduler": "LinearWarmupMultiStepLR",
+    "warmup_iters": 1500,
+    "warmup_ratio": 0.001,
+    "lr_steps_epochs": [400, 544],
+    "lr_gamma": 0.1
+  },
+  "output": {
+    "work_dir": "work_dirs/yunet_n_from_scratch_640",
+    "checkpoint_interval_epochs": 80,
+    "eval_interval_epochs": 100,
+    "log_interval_steps": 20,
+    "tensorboard": true
+  },
+  "notes": [
+    "This is a parameter reference; upstream train.py reads command-line flags, not this JSON directly.",
+    "The 640-epoch, batch-16, CUDA, checkpoint-80, eval-100 schedule follows the upstream README example.",
+    "All WIDER FACE training and validation records are used; no released model checkpoint is loaded.",
+    "Batch 16 requires a GPU memory test on the actual training computer. If it does not fit, lower batch size and benchmark the learning rate before a full run.",
+    "The model is a face detector; it is not the SFace identity recognizer."
+  ]
+}

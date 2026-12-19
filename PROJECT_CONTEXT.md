@@ -92,12 +92,15 @@ Không sử dụng:
 - GPIO35, GPIO36, GPIO37 vì PSRAM.
 - GPIO0, GPIO3, GPIO45, GPIO46 vì boot/strapping.
 - GPIO43, GPIO44 vì UART debug.
-- GPIO19, GPIO20 vì USB.
+- GPIO19/20 là USB native nhưng được dùng làm I2C SDA/SCL cho PCA9685 trong
+  cấu hình hiện tại; board nạp qua CH343/UART0 ở GPIO43/44 nên không dùng USB
+  native đồng thời.
 
 Lưu ý:
 
 - GPIO38, GPIO39 và GPIO40 vốn liên quan microSD, vì vậy không cắm thẻ và không khởi tạo SD.
-- GPIO47 không dùng; servo đã được loại khỏi phạm vi ngày 2026-11-20.
+- PCA9685 SDA=GPIO47, SCL=GPIO48, servo SG90 ở channel 0 chỉ mô phỏng cửa;
+  hai LED trạng thái được tháo/tắt khi dùng I2C, relay vẫn tắt mặc định.
 - TFT chỉ nhận logic 3.3V từ ESP32; phải xác nhận điện áp VCC/backlight đúng theo
   module thật trước khi cấp nguồn.
 - Kiểm tra điện áp UART TX của AS608 trước khi nối với ESP32.
@@ -366,13 +369,6 @@ FingerprintCredentials
 - finger_id
 - active
 - unique(device_id, finger_id)
-
-RfidCards (dự phòng, không được runtime hiện tại sử dụng)
-- card_id unique
-- employee_id
-- uid_normalized unique
-- active
-- created_at
 
 AttendanceEvents
 - event_id unique

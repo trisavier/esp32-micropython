@@ -14,6 +14,7 @@ from fastapi import (
     FastAPI,
     File,
     Form,
+    Header,
     Path,
     Query,
     Request,
@@ -460,14 +461,23 @@ def faces_recognize(
     event_id: Annotated[UUID, Form()],
     correlation_id: Annotated[UUID, Form()],
     file: Annotated[BinaryUpload, File()],
+    scan_region: Annotated[str | None, Header(alias="X-Face-Scan-Region")] = None,
 ) -> dict[str, Any]:
     """Recognize one supported image and delegate the result to AttendanceService."""
+    if scan_region not in (None, "center"):
+        raise FaceValidationError("X-Face-Scan-Region must be center")
     metadata = FaceRecognitionMetadata(
         device_id=device_id,
         event_id=event_id,
         correlation_id=correlation_id,
     )
-    return _success(recognize_face(metadata, _read_upload(file)))
+    return _success(
+        recognize_face(
+            metadata,
+            _read_upload(file),
+            center_region=scan_region == "center",
+        )
+    )
 
 
 @app.delete(

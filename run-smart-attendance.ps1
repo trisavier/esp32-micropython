@@ -51,22 +51,49 @@ function Wait-DeviceOnline([string]$DeviceId, [int]$TimeoutSeconds = 30) {
         } catch { }
         Start-Sleep -Seconds 2
     } while ((Get-Date) -lt $deadline)
-    Write-Warning "ESP32 chua ONLINE sau $TimeoutSeconds giay. Kiem tra Wi-Fi, MQTT_HOST va log serial."
+    $wifiText = @(netsh wlan show interfaces 2>$null)
+    $wifiConnected = $wifiText | Where-Object { $_ -match '^\s*State\s*:\s*connected\s*$' }
+    if (-not $wifiConnected) {
+        Write-Warning "Wi-Fi may tinh da ngat trong luc cho ESP32. Kiem tra hotspot va ket noi lai truoc khi reset ESP32."
+    } else {
+        Write-Warning "ESP32 chua ONLINE sau $TimeoutSeconds giay. Wi-Fi may tinh van ket noi; kiem tra IP ESP32 va log serial."
+    }
     return $false
 }
 
-function Ensure-WifiConnection {
-    $secretsPath = Join-Path $ProjectRoot "firmware\secrets.py"
-    if (-not (Test-Path -LiteralPath $secretsPath)) { return $false }
+function Test-WindowsMobileHotspotActive {
+    $hotspotIp = Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue |
+        Where-Object { $_.IPAddress -eq "192.168.137.1" } |
+        Select-Object -First 1
+    return $null -ne $hotspotIp
+}
 
-    $ssid = $null
+function Get-SecretsValue([string]$Key) {
+    $secretsPath = Join-Path $ProjectRoot "firmware\secrets.py"
+    if (-not (Test-Path -LiteralPath $secretsPath)) { return $null }
+    $pattern = '^\s*' + [regex]::Escape($Key) + '\s*=\s*["'']([^"'']+)["'']'
     foreach ($line in Get-Content -LiteralPath $secretsPath -ErrorAction SilentlyContinue) {
-        if ($line -match '^\s*WIFI_SSID\s*=\s*["'']([^"'']+)["'']') {
-            $ssid = $Matches[1]
-            break
+        if ($line -match $pattern) {
+            return $Matches[1]
         }
     }
+    return $null
+}
+
+function Ensure-WifiConnection {
+    $ssid = Get-SecretsValue "WIFI_SSID"
     if (-not $ssid) { return $false }
+
+    $configuredHost = Get-SecretsValue "MQTT_HOST"
+    $hotspotActive = Test-WindowsMobileHotspotActive
+    if ($configuredHost -eq "192.168.137.1") {
+        if ($hotspotActive) {
+            Write-Host "[OK] Windows Mobile Hotspot: 192.168.137.1 (SSID: $ssid)"
+            return $true
+        }
+        Write-Warning "firmware/secrets.py dang dung Mobile Hotspot (192.168.137.1) nhung Windows Mobile Hotspot chua bat. Hay bat Mobile Hotspot (bang tan 2.4 GHz) roi chay lai."
+        return $false
+    }
 
     $wifiAdapter = Get-NetAdapter -ErrorAction SilentlyContinue |
         Where-Object { $_.Name -match 'Wi-?Fi|WLAN' } |
@@ -90,8 +117,8 @@ function Ensure-WifiConnection {
 
     $connected = Get-NetConnectionProfile -InterfaceAlias $wifiAdapter.Name -ErrorAction SilentlyContinue
     $currentSsid = Get-CurrentWifiSsid $wifiAdapter.Name
-    # Windows may name the network profile "Bin dz 5" while the actual SSID
-    # remains "Bin dz". Use netsh's live SSID as the source of truth.
+    # Windows may name the network profile "xxx.xxx 5" while the actual SSID
+    # remains "xxx.xxx". Use netsh's live SSID as the source of truth.
     if ($wifiAdapter.Status -eq 'Up' -and ($currentSsid -eq $ssid -or $connected.Name -eq $ssid)) {
         return $true
     }
@@ -109,6 +136,10 @@ function Ensure-WifiConnection {
         }
     } while ((Get-Date) -lt $deadline)
 
+    if ($hotspotActive) {
+        Write-Host "[OK] Phat hien Windows Mobile Hotspot (192.168.137.1) cho SSID '$ssid'; bo qua ket noi Wi-Fi client."
+        return $true
+    }
     Write-Warning "Chua ket noi duoc Wi-Fi '$ssid'. ESP32 se chua the lien lac voi may chu."
     return $false
 }
@@ -161,12 +192,17 @@ function Sync-FirmwareNetwork {
         return $false
     }
 
-    $addresses = @(Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue |
-        Where-Object {
-            $_.IPAddress -notmatch '^(127|169\.254)\.' -and
-            $_.InterfaceAlias -match 'Wi-?Fi|WLAN'
-        } |
-        Select-Object -ExpandProperty IPAddress)
+    $configuredHost = Get-SecretsValue "MQTT_HOST"
+    if ($configuredHost -eq "192.168.137.1" -and (Test-WindowsMobileHotspotActive)) {
+        $addresses = @("192.168.137.1")
+    } else {
+        $addresses = @(Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue |
+            Where-Object {
+                $_.IPAddress -notmatch '^(127|169\.254)\.' -and
+                $_.InterfaceAlias -match 'Wi-?Fi|WLAN'
+            } |
+            Select-Object -ExpandProperty IPAddress)
+    }
     if (-not $addresses) {
         $addresses = @(Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue |
             Where-Object {
@@ -211,8 +247,6 @@ if (-not (Test-Path -LiteralPath $Python)) {
 }
 
 Write-Host "[RUN] Project: $ProjectRoot"
-Ensure-WifiConnection | Out-Null
-$networkChanged = Sync-FirmwareNetwork
 
 if (-not (Test-ListeningPort 1883)) {
     $mosquitto = Get-Command mosquitto.exe -ErrorAction SilentlyContinue
@@ -258,8 +292,12 @@ if (Wait-HttpHealth "http://127.0.0.1:8000/api/v1/health" 25) {
     Write-Warning "FastAPI chua tra health OK. Xem run_logs\fastapi.err.log"
 }
 
+$wifiReady = Ensure-WifiConnection
+$networkChanged = if ($wifiReady) { Sync-FirmwareNetwork } else { $false }
 $devicePort = Resolve-Esp32Port
-if (-not $devicePort) {
+if (-not $wifiReady) {
+    Write-Warning "Bo qua dong bo IP va reset ESP32 vi may tinh chua ket noi Wi-Fi cua thiet bi. FastAPI/Node-RED van chay."
+} elseif (-not $devicePort) {
     Write-Warning "Chua tim thay cong USB-UART ESP32 (uu tien COM19). Khong dung cong Bluetooth de nap firmware."
 } else {
     Write-Host "[OK] ESP32 serial: $devicePort"
@@ -281,18 +319,23 @@ if (-not $devicePort) {
     $flashMarkerMismatch = (-not $savedFirmwareIp) -or ($savedFirmwareIp -ne $configuredFirmwareIp)
     $flashRequired = $FlashFirmware -or $networkChanged -or $flashMarkerMismatch
     if ($networkChanged -and -not $FlashFirmware) {
-        Write-Host "[RUN] Network IP changed; flashing updated firmware automatically..."
+        Write-Host "[RUN] Network IP changed; updating ESP32 network settings only..."
     } elseif ($flashMarkerMismatch -and -not $FlashFirmware) {
-        Write-Host "[RUN] Firmware marker missing or stale; synchronizing ESP32 configuration..."
+        Write-Host "[RUN] Firmware network marker missing or stale; updating network settings..."
     }
 
     if ($flashRequired) {
-        $firmwareFiles = @(
-            "hardware_config.py", "fingerprint.py", "mqtt_client.py",
-            "door_lock.py", "status_led.py", "tft_display.py",
-            "camera_handler.py", "face_button.py", "wifi_manager.py",
-            "main.py", "secrets.py"
-        )
+        $firmwareFiles = if ($FlashFirmware) {
+            @(
+                "hardware_config.py", "fingerprint.py", "mqtt_client.py",
+                "door_lock.py", "pca9685_servo.py", "pca9685_status_leds.py",
+                "status_led.py", "tft_display.py",
+                "camera_handler.py", "face_button.py", "wifi_manager.py",
+                "main.py", "secrets.py"
+            )
+        } else {
+            @("secrets.py")
+        }
         foreach ($file in $firmwareFiles) {
             $source = Join-Path $ProjectRoot "firmware\$file"
             if (Test-Path -LiteralPath $source) {
@@ -313,14 +356,20 @@ if (-not $devicePort) {
         if ($currentFirmwareIp) {
             [System.IO.File]::WriteAllText($NetworkStatePath, $currentFirmwareIp)
         }
-        Write-Host "[OK] Da nap firmware vao $devicePort"
+        if ($FlashFirmware) {
+            Write-Host "[OK] Da nap toan bo firmware vao $devicePort"
+        } else {
+            Write-Host "[OK] Da cap nhat mang cho ESP32 tren $devicePort"
+        }
     }
 
     if (-not $NoResetDevice) {
         & $Python -m mpremote connect $devicePort reset
         if ($LASTEXITCODE -eq 0) {
             Write-Host "[OK] Da reset ESP32; firmware se tu khoi dong main.py"
-            [void](Wait-DeviceOnline "esp32-s3-cam-01" 30)
+            # Camera/TFT initialization can take longer after a cold reset;
+            # allow a full minute before reporting a genuine offline state.
+            [void](Wait-DeviceOnline "esp32-s3-cam-01" 60)
         } else {
             Write-Warning "Khong reset duoc ESP32. Kiem tra Thonny/serial monitor co dang giu COM hay khong."
         }

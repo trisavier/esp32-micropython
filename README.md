@@ -117,8 +117,8 @@ thật của 3 người. Xem contract trong `docs/`.
 
 ```dotenv
 STORAGE_BACKEND=google_sheets
-APPS_SCRIPT_URL=https://script.google.com/macros/s/YOUR_DEPLOYMENT_ID/exec
-APPS_SCRIPT_TOKEN=YOUR_RANDOM_SECRET_TOKEN
+APPS_SCRIPT_URL=https://script.google.com/macros/s/xxx.xxx/exec
+APPS_SCRIPT_TOKEN=xxx.xxx
 APPS_SCRIPT_TIMEOUT_SECONDS=10
 STORE_FACE_IMAGES=false
 FACE_CACHE_TTL_SECONDS=300
@@ -150,8 +150,9 @@ Tạo token trên PowerShell từ thư mục dự án:
 .\.venv\Scripts\python.exe -c "import secrets; print(secrets.token_urlsafe(32))"
 ```
 
-6. Chọn hàm `setupSmartAttendance`, nhấn **Run** và cấp quyền. Hàm tạo tám
+6. Chọn hàm `setupSmartAttendance`, nhấn **Run** và cấp quyền. Hàm tạo bảy
    worksheet chuẩn; nếu gặp header sai nó dừng và không ghi đè dữ liệu.
+   `RfidCards` không còn bắt buộc; nếu tab cũ vẫn tồn tại, hàm sẽ giữ nguyên tab đó.
 7. Chọn **Deploy → New deployment → Web app**:
    - Execute as: **Me**.
    - Who has access: **Anyone** để FastAPI gọi được; API vẫn được bảo vệ bằng
@@ -161,8 +162,8 @@ Tạo token trên PowerShell từ thư mục dự án:
 
 ```dotenv
 STORAGE_BACKEND=google_sheets
-APPS_SCRIPT_URL=https://script.google.com/macros/s/DEPLOYMENT_ID/exec
-APPS_SCRIPT_TOKEN=TOKEN_VUA_TAO
+APPS_SCRIPT_URL=https://script.google.com/macros/s/xxx.xxx/exec
+APPS_SCRIPT_TOKEN=xxx.xxx
 ```
 
 10. Chạy integration test thật:
@@ -246,7 +247,7 @@ không lưu ảnh thô. `Employees.active_face_enrollment_id` chọn batch đang
 
 ### 1. Cài dependency và tải model
 
-Từ thư mục gốc `smart-attendance`:
+Từ thư mục gốc `smart-attendance2.0`:
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -r .\backend\requirements.txt
@@ -351,7 +352,7 @@ Firmware Giai đoạn 7 đã được triển khai và kiểm tra bằng ESP32 t
 `firmware/secrets.py` cần dùng URL của máy tính trong cùng mạng LAN:
 
 ```python
-SERVER_URL = "http://YOUR_PC_IP:8000/api/v1/faces/recognize"
+SERVER_URL = "http://xxx.xxx:8000/api/v1/faces/recognize"
 ```
 
 Giữ backend chính chạy:
@@ -364,7 +365,7 @@ Giữ backend chính chạy:
 nhận địa chỉ mới):
 
 ```text
-http://127.0.0.1:8000/camera-preview?device=192.168.1.231
+http://127.0.0.1:8000/camera-preview?device=xxx.xxx
 ```
 
 Trang này lấy từng JPEG rời qua FastAPI proxy, không dùng video stream. Bấm
@@ -443,7 +444,7 @@ Kết quả phần cứng thật ngày 2026-11-14:
   `face`, thời gian `2026-11-14T09:06:09.318+07:00`.
 - Frame được release trong `finally`, heap còn 8.302.512 byte, camera deinit;
   không có reset, treo hoặc retry.
-- Device server và FastAPI proxy đã được kiểm tra thật với IP `192.168.1.231`:
+- Device server và FastAPI proxy đã được kiểm tra thật với IP `xxx.xxx`:
   health nhận đúng `OV5640`; snapshot trả HTTP `200`, `image/jpeg`, 16.598 byte,
   header `FF D8` và footer `FF D9`.
 - Preview tối ưu QVGA + `PM_NONE` đạt `15/15` JPEG, không timeout; request qua
@@ -459,7 +460,7 @@ Kết quả phần cứng thật ngày 2026-11-14:
   2,506–3,004 giây/request, nên đây là phần lớn độ trễ còn lại của kiến trúc
   Google Sheets.
 - Tối ưu HTTP/1.1 keep-alive đã được nạp và benchmark thật ngày 2026-11-15
-  trên `COM19`, IP do router cấp lại là `192.168.1.236`: lượt xác nhận sạch đạt
+  trên `COM19`, IP do router cấp lại là `xxx.xxx`: lượt xác nhận sạch đạt
   `20/20` JPEG, không timeout, trung bình 0,656 giây/ảnh, nhanh nhất 0,122 giây,
   P95 1,734 giây và chậm nhất 2,114 giây. Sau test, preview stop và health đều
   xác nhận `preview_active=false`, `camera_active=false`.
@@ -661,7 +662,7 @@ Không cắm thẻ microSD và không khởi tạo SD trong test.
 
 ## 1. Tạo môi trường Python trên Windows
 
-Mở PowerShell tại thư mục `smart-attendance`:
+Mở PowerShell tại thư mục `smart-attendance2.0`:
 
 ```powershell
 py -3 -m venv .venv
@@ -716,7 +717,7 @@ ipconfig
 ```
 
 Lấy `IPv4 Address` của adapter Wi-Fi đang cùng mạng với ESP32, ví dụ
-`192.168.1.20`. Không dùng `127.0.0.1` trong cấu hình ESP32.
+`xxx.xxx`. Không dùng `127.0.0.1` trong cấu hình ESP32.
 
 ## 4. Tạo file secrets cục bộ
 

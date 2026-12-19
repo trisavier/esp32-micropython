@@ -18,7 +18,7 @@ tree; lịch sử Git vẫn giữ bản rollback.
 | ESP32-S3-CAM | Nút GPIO39 yêu cầu một lần chụp JPEG; nút GPIO2 reset camera/UI; đọc AS608; điều khiển TFT ILI9341 và hai LED thường xanh/đỏ; gọi FastAPI và giao tiếp MQTT. Không gọi Apps Script trực tiếp. TFT/LED chỉ hiển thị kết quả. Relay cửa là tùy chọn fail-secure và hiện tắt. Không dùng servo hoặc buzzer. |
 | FastAPI | Giữ REST API công khai; chạy YuNet/SFace cho điểm danh; validate fingerprint access request; cache embedding active; gọi repository Apps Script với timeout hữu hạn. |
 | Apps Script Web App | Xác thực API token; route action JSON; dùng `LockService` cho read-check-write; kiểm tra uniqueness/idempotency; đọc và ghi các worksheet theo contract. Không chạy Face AI. |
-| Google Sheets | Kho dữ liệu chính cho employee, face embedding, credential, face attendance, fingerprint access và device. Sheet RFID vẫn chỉ là cấu trúc dự phòng. |
+| Google Sheets | Kho dữ liệu chính cho employee, face embedding, credential, face attendance, fingerprint access và device. RFID không thuộc schema hiện tại. |
 | Google Drive | Tùy chọn lưu JPEG enrollment riêng tư. Mặc định tắt; không dùng link công khai. |
 | Mosquitto MQTT | Vận chuyển heartbeat, event, command và response; không quyết định nghiệp vụ. |
 | Node-RED / Web UI | Chỉ gọi REST FastAPI và subscribe MQTT. Không gọi Apps Script hoặc Sheets trực tiếp. |

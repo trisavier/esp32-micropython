@@ -29,7 +29,7 @@ from backend.face_service import (
     _decode_image,
     warm_face_runtime,
 )
-from backend.main import FACE_TEST_PAGE, app, face_test_page
+from backend.main import FACE_TEST_PAGE, app, face_test_page, faces_recognize
 from backend.schemas import FaceRecognitionMetadata
 
 
@@ -147,6 +147,27 @@ class Stage6FaceContractTests(unittest.TestCase):
         self.assertTrue(encoded)
         decoded = _decode_image(payload.tobytes()[:-2])
         self.assertEqual((32, 32), decoded.shape[:2])
+
+    def test_center_scan_region_excludes_outer_half_of_camera_frame(self) -> None:
+        image = np.arange(480 * 640, dtype=np.int32).reshape(480, 640)
+        region = face_service._center_scan_region(image)
+        self.assertEqual((336, 448), region.shape)
+        self.assertEqual(image[72, 96], region[0, 0])
+        self.assertEqual(image[407, 543], region[-1, -1])
+
+    def test_device_scan_header_selects_center_region(self) -> None:
+        from io import BytesIO
+        from fastapi import UploadFile
+
+        with patch("backend.main.recognize_face", return_value={}) as recognize:
+            faces_recognize(
+                "esp32-s3-cam-01",
+                uuid4(),
+                uuid4(),
+                UploadFile(file=BytesIO(b"camera-jpeg")),
+                "center",
+            )
+        self.assertTrue(recognize.call_args.kwargs["center_region"])
 
 
 class Stage6FaceAppsScriptServiceTests(unittest.TestCase):
