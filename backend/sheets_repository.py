@@ -39,7 +39,7 @@ class SheetsRepositoryResponseError(SheetsRepositoryError):
         self.message = message
 
 
-class SheetsRepository:
+class _AppsScriptTransport:
     """Call one validated Apps Script Web App without exposing its token."""
 
     __slots__ = ("_api_token", "endpoint", "store_face_images", "timeout_seconds")
@@ -137,6 +137,14 @@ class SheetsRepository:
                 "Apps Script error must contain string code and message fields"
             )
         raise SheetsRepositoryResponseError(code, message)
+
+
+class RepositoryActions:
+    """Storage operations shared by local SQLite and the Apps Script transport."""
+
+    def request(self, action: str, payload: dict[str, Any] | None = None,
+                *, request_id: str | None = None) -> Any:
+        raise NotImplementedError
 
     def health(self) -> dict[str, Any]:
         return _require_dict(self.request("health"), "health")
@@ -410,6 +418,10 @@ class SheetsRepository:
             ),
             "faces.delete",
         )
+
+
+class SheetsRepository(_AppsScriptTransport, RepositoryActions):
+    """Google Sheets adapter retained for explicit rollback and comparison."""
 
 
 def _normalize_request_id(request_id: str | None) -> str:

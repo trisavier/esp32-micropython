@@ -1,0 +1,73 @@
+{
+  "sha256": "fe9c230cc726d23bb8ce579d59c5bf1dbed8473e328f9370b45d5b839db9dea6",
+  "source": "https://raw.githubusercontent.com/opencv/opencv_extra/10e19c33c276d7a5f551120ff3e27e158eb22bea/testdata/cv/tracking/",
+  "threshold": 0.5,
+  "match_iou": 0.5,
+  "cv2": "4.13.0",
+  "threads": 12,
+  "clips": {
+    "faceocc2": {
+      "frames": 812,
+      "matches": 760,
+      "matched_percent": 93.6,
+      "median_best_iou": 0.7959,
+      "no_boxes": 52,
+      "multiple": 85,
+      "longest_miss_frames": 24,
+      "matched_at_30pct_iou": 760,
+      "decode_detect_draw_fps": 38.36,
+      "median_ms": 25.55,
+      "p95_ms": 30.68,
+      "median_detection_ms": 25.31,
+      "over_33ms": 14,
+      "over_40ms": 5
+    },
+    "dudek": {
+      "frames": 1145,
+      "matches": 1140,
+      "matched_percent": 99.56,
+      "median_best_iou": 0.626,
+      "no_boxes": 0,
+      "multiple": 4,
+      "longest_miss_frames": 1,
+      "matched_at_30pct_iou": 1145,
+      "decode_detect_draw_fps": 36.88,
+      "median_ms": 26.67,
+      "p95_ms": 31.96,
+      "median_detection_ms": 25.89,
+      "over_33ms": 31,
+      "over_40ms": 3
+    },
+    "david": {
+      "frames": 471,
+      "matches": 471,
+      "matched_percent": 100.0,
+      "median_best_iou": 0.7284,
+      "no_boxes": 0,
+      "multiple": 4,
+      "longest_miss_frames": 0,
+      "matched_at_30pct_iou": 471,
+      "decode_detect_draw_fps": 36.69,
+      "median_ms": 26.75,
+      "p95_ms": 32.08,
+      "median_detection_ms": 26.54,
+      "over_33ms": 11,
+      "over_40ms": 3
+    }
+  },
+  "all": {
+    "frames": 2428,
+    "matches": 2371,
+    "matched_percent": 97.65,
+    "median_best_iou": 0.6777,
+    "no_boxes": 52,
+    "multiple": 93,
+    "matched_at_30pct_iou": 2376,
+    "decode_detect_draw_fps": 37.32,
+    "median_ms": 26.31,
+    "p95_ms": 31.69,
+    "median_detection_ms": 25.77,
+    "over_33ms": 56,
+    "over_40ms": 11
+  }
+}

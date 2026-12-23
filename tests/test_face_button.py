@@ -87,6 +87,15 @@ class FaceButtonTests(unittest.TestCase):
         self.assertEqual(FakePin.IRQ_FALLING, button._pin.irq_trigger)
         self.assertTrue(button._pin.irq_hard)
 
+    def test_gpio39_short_press_is_consumed_once(self):
+        button = face_button.FaceScanButton(pin_factory=FakePin)
+        button._pin.press_and_release_during_blocking_work()
+        self.assertTrue(button.consume_press())
+        self.assertFalse(button.consume_press())
+        button._pin.press_and_release_during_blocking_work()
+        button.clear_press_latch()
+        self.assertFalse(button.consume_press())
+
     def test_firmware_debounces_and_requires_release(self) -> None:
         source = (FIRMWARE_DIR / "main.py").read_text(encoding="utf-8")
         self.assertIn("FACE_BUTTON_DEBOUNCE_MS", source)

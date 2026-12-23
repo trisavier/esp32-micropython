@@ -1,0 +1,3 @@
+﻿model,easy_pct,medium_pct,hard_pct,mean_pct
+YuNet_n_epoch_640,92.008697,89.111119,54.709053,78.609623
+YuNet_n_author,90.033711,87.000540,69.949952,82.328068

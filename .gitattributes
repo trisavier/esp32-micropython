@@ -1,0 +1,8 @@
+backend/models/*.onnx filter=lfs diff=lfs merge=lfs -text
+training/YuNet-ArcFace-Tai-lieu/**/*.onnx filter=lfs diff=lfs merge=lfs -text
+training/YuNet-ArcFace-Tai-lieu/**/*.pth filter=lfs diff=lfs merge=lfs -text
+# Keep the original report bytes so SHA256SUMS.txt is valid on Windows and Linux.
+training/YuNet-ArcFace-Tai-lieu/**/*.csv -text whitespace=cr-at-eol
+training/YuNet-ArcFace-Tai-lieu/**/*.json -text whitespace=cr-at-eol
+training/YuNet-ArcFace-Tai-lieu/*.html -text whitespace=cr-at-eol
+training/YuNet-ArcFace-Tai-lieu/*.txt -text whitespace=cr-at-eol

@@ -1,4 +1,4 @@
-"""Employee service backed by the Apps Script persistence gateway."""
+"""Employee service backed by the selected repository."""
 
 from __future__ import annotations
 
@@ -6,8 +6,9 @@ from datetime import datetime
 from typing import Any, Callable, TypeVar
 
 from backend.schemas import EmployeeCreate, EmployeeUpdate
+from backend.storage import get_repository
 from backend.sheets_repository import (
-    SheetsRepository,
+    RepositoryActions,
     SheetsRepositoryConnectionError,
     SheetsRepositoryProtocolError,
     SheetsRepositoryResponseError,
@@ -39,12 +40,11 @@ class EmployeeStorageUnavailableError(EmployeeServiceError):
     status_code = 503
 
 
-def _repository() -> SheetsRepository:
-    """Return a fresh stateless client; kept as a seam for unit tests."""
-    return SheetsRepository()
+def _repository() -> RepositoryActions:
+    return get_repository()
 
 
-def _call_repository(callback: Callable[[SheetsRepository], ResultT]) -> ResultT:
+def _call_repository(callback: Callable[[RepositoryActions], ResultT]) -> ResultT:
     try:
         return callback(_repository())
     except SheetsRepositoryResponseError as exc:
@@ -55,7 +55,7 @@ def _call_repository(callback: Callable[[SheetsRepository], ResultT]) -> ResultT
         raise EmployeeServiceError(exc.message) from exc
     except (SheetsRepositoryConnectionError, SheetsRepositoryProtocolError, ValueError) as exc:
         raise EmployeeStorageUnavailableError(
-            "Google Sheets persistence is currently unavailable"
+            "Storage is currently unavailable"
         ) from exc
 
 
@@ -67,15 +67,15 @@ def _parse_timestamp(value: Any, field_name: str) -> datetime:
             parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
         except ValueError as exc:
             raise EmployeeServiceError(
-                f"Apps Script returned an invalid {field_name} timestamp"
+                f"Storage returned an invalid {field_name} timestamp"
             ) from exc
     else:
         raise EmployeeServiceError(
-            f"Apps Script returned an invalid {field_name} timestamp"
+            f"Storage returned an invalid {field_name} timestamp"
         )
     if parsed.tzinfo is None:
         raise EmployeeServiceError(
-            f"Apps Script returned a timezone-naive {field_name} timestamp"
+            f"Storage returned a timezone-naive {field_name} timestamp"
         )
     return parsed
 
@@ -92,7 +92,7 @@ def _normalize_employee(record: dict[str, Any]) -> dict[str, Any]:
         }
     except (KeyError, TypeError, ValueError) as exc:
         raise EmployeeServiceError(
-            "Apps Script returned an invalid employee record"
+            "Storage returned an invalid employee record"
         ) from exc
 
 
@@ -103,7 +103,7 @@ def list_employees(
     active: bool | None,
     search: str | None,
 ) -> dict[str, Any]:
-    """Return a filtered, paginated employee list from Google Sheets."""
+    """Return a filtered, paginated employee list."""
     result = _call_repository(
         lambda repository: repository.list_employees(
             page=page,
@@ -121,12 +121,12 @@ def list_employees(
         }
     except (KeyError, TypeError, ValueError) as exc:
         raise EmployeeServiceError(
-            "Apps Script returned an invalid employee list"
+            "Storage returned an invalid employee list"
         ) from exc
 
 
 def create_employee(payload: EmployeeCreate) -> dict[str, Any]:
-    """Create one employee through the idempotent Apps Script action."""
+    """Create one employee through an idempotent storage action."""
     record = _call_repository(
         lambda repository: repository.create_employee(
             employee_code=payload.employee_code,
@@ -146,7 +146,7 @@ def get_employee(employee_id: int) -> dict[str, Any]:
 
 
 def update_employee(employee_id: int, payload: EmployeeUpdate) -> dict[str, Any]:
-    """Update the mutable employee fields through Apps Script."""
+    """Update the mutable employee fields."""
     changes = payload.model_dump(exclude_unset=True, exclude_none=True)
     record = _call_repository(
         lambda repository: repository.update_employee(employee_id, changes)

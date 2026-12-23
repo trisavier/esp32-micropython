@@ -1,4 +1,4 @@
-"""Attendance rules delegated to the atomic Apps Script persistence action."""
+"""Attendance rules delegated to a single storage transaction."""
 
 from __future__ import annotations
 
@@ -6,8 +6,9 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, TypeVar
 
 from backend.schemas import AttendanceEventInput, AttendanceHistoryFilters
+from backend.storage import get_repository
 from backend.sheets_repository import (
-    SheetsRepository,
+    RepositoryActions,
     SheetsRepositoryConnectionError,
     SheetsRepositoryProtocolError,
     SheetsRepositoryResponseError,
@@ -77,12 +78,11 @@ ERROR_TYPES: dict[str, type[AttendanceServiceError]] = {
 }
 
 
-def _repository() -> SheetsRepository:
-    """Return a fresh stateless client; kept as a seam for unit tests."""
-    return SheetsRepository()
+def _repository() -> RepositoryActions:
+    return get_repository()
 
 
-def _call_repository(callback: Callable[[SheetsRepository], ResultT]) -> ResultT:
+def _call_repository(callback: Callable[[RepositoryActions], ResultT]) -> ResultT:
     try:
         return callback(_repository())
     except SheetsRepositoryResponseError as exc:
@@ -90,7 +90,7 @@ def _call_repository(callback: Callable[[SheetsRepository], ResultT]) -> ResultT
         raise error_type(exc.message) from exc
     except (SheetsRepositoryConnectionError, SheetsRepositoryProtocolError, ValueError) as exc:
         raise AttendanceStorageUnavailableError(
-            "Google Sheets persistence is currently unavailable"
+            "Storage is currently unavailable"
         ) from exc
 
 
@@ -102,15 +102,15 @@ def _parse_timestamp(value: Any) -> datetime:
             parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
         except ValueError as exc:
             raise AttendanceServiceError(
-                "Apps Script returned an invalid attendance timestamp"
+                "Storage returned an invalid attendance timestamp"
             ) from exc
     else:
         raise AttendanceServiceError(
-            "Apps Script returned an invalid attendance timestamp"
+            "Storage returned an invalid attendance timestamp"
         )
     if parsed.tzinfo is None:
         raise AttendanceServiceError(
-            "Apps Script returned a timezone-naive attendance timestamp"
+            "Storage returned a timezone-naive attendance timestamp"
         )
     return parsed.astimezone(VIETNAM_TIMEZONE)
 
@@ -144,7 +144,7 @@ def _normalize_process_result(record: dict[str, Any]) -> dict[str, Any]:
         }
     except (KeyError, TypeError, ValueError) as exc:
         raise AttendanceServiceError(
-            "Apps Script returned an invalid attendance result"
+            "Storage returned an invalid attendance result"
         ) from exc
 
 
@@ -164,7 +164,7 @@ def _normalize_history_item(record: dict[str, Any]) -> dict[str, Any]:
         }
     except (KeyError, TypeError, ValueError) as exc:
         raise AttendanceServiceError(
-            "Apps Script returned an invalid attendance history item"
+            "Storage returned an invalid attendance history item"
         ) from exc
 
 
@@ -181,10 +181,10 @@ def process_attendance(
     *,
     now: datetime | None = None,
 ) -> dict[str, Any]:
-    """Validate the input and let Apps Script atomically apply attendance rules."""
+    """Validate the input and let the repository atomically apply attendance rules."""
     if now is not None:
         raise AttendanceValidationError(
-            "Attendance time overrides are not allowed; Apps Script uses server time"
+            "Attendance time overrides are not allowed; storage uses server time"
         )
     record = _call_repository(
         lambda repository: repository.process_attendance(
@@ -199,7 +199,7 @@ def process_attendance(
 
 
 def list_attendance(filters: AttendanceHistoryFilters) -> dict[str, Any]:
-    """Return contract-shaped attendance history from Google Sheets."""
+    """Return contract-shaped attendance history from storage."""
     result = _call_repository(
         lambda repository: repository.list_attendance(
             page=filters.page,
@@ -220,5 +220,5 @@ def list_attendance(filters: AttendanceHistoryFilters) -> dict[str, Any]:
         }
     except (KeyError, TypeError, ValueError) as exc:
         raise AttendanceServiceError(
-            "Apps Script returned an invalid attendance list"
+            "Storage returned an invalid attendance list"
         ) from exc

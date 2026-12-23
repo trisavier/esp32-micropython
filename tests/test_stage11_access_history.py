@@ -20,14 +20,11 @@ EVENT_TIME = "2026-11-22T09:10:00.000+07:00"
 
 
 class Stage11AccessHistoryTests(unittest.TestCase):
-    def test_dashboard_cors_is_restricted_to_local_node_red(self) -> None:
-        middleware = next(
-            item for item in app.user_middleware if item.cls.__name__ == "CORSMiddleware"
-        )
-        origin_regex = middleware.kwargs["allow_origin_regex"]
-        self.assertIn("127\\.0\\.0\\.1", origin_regex)
-        self.assertIn(":1880$", origin_regex)
-        self.assertNotIn(".*", origin_regex)
+    def test_dashboard_and_enrollment_share_the_api_origin(self) -> None:
+        self.assertFalse(any(item.cls.__name__ == "CORSMiddleware" for item in app.user_middleware))
+        routes = {route.path for route in app.routes if "GET" in getattr(route, "methods", ())}
+        self.assertTrue({"/", "/attendance-report", "/face-enrollment",
+                         "/static/vue.global.prod.js"}.issubset(routes))
 
     def test_access_history_route_is_registered(self) -> None:
         routes = {

@@ -318,6 +318,9 @@ class MqttService:
             except MqttMessageError as exc:
                 LOGGER.warning("Rejected MQTT status message on %s: %s", message.topic, exc)
                 return
+            # A broker replay at subscription time is not proof of liveness.
+            if status["status"] == "ONLINE" and getattr(message, "retain", False) is True:
+                return
             status["last_seen_at"] = datetime.now().astimezone().isoformat()
             status["_received_monotonic"] = time.monotonic()
             with self._device_status_lock:

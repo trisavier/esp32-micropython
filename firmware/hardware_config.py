@@ -70,9 +70,9 @@ CAMERA_RESET_BUTTON_PIN = 2
 # verified safe GPIO are physically connected. Never drive a lock from a GPIO.
 DOOR_RELAY_PIN = None
 
-# PCA9685 servo door simulator. GPIO47/48 were the status LED pins; LEDs are
-# disabled in secrets.py while this compact I2C wiring is in use.
-PCA9685_I2C_ID = 1
+# OV5640's native SCCB driver takes I2C1 on GPIO4/5 during camera init.
+# Keep PCA9685 on I2C0 so camera shutdown cannot detach the LEDs or servo.
+PCA9685_I2C_ID = 0
 PCA9685_SDA_PIN = 47
 PCA9685_SCL_PIN = 48
 PCA9685_ADDRESS = 0x40

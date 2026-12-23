@@ -36,21 +36,36 @@ from hardware_config import (
 JPEG_SOI = b"\xff\xd8"
 JPEG_EOI = b"\xff\xd9"
 CAMERA_XCLK_HZ = 20_000_000
-CAMERA_VFLIP = True
-CAMERA_HMIRROR = True
-CAMERA_JPEG_QUALITY = 84
-CAMERA_SHARPNESS = 1
+CAMERA_VFLIP = False
+CAMERA_HMIRROR = False
+CAMERA_JPEG_QUALITY = 92
+# The button uploads the same VGA image it draws. Reduce the bytes on Wi-Fi
+# without changing the detector's input dimensions or the web capture quality.
+CAMERA_LIVE_JPEG_QUALITY = 82
+CAMERA_SHARPNESS = 2
 CAMERA_CONTRAST = 1
+CAMERA_SATURATION = 1
+CAMERA_DENOISE = 1
+CAMERA_AE_LEVEL = 0
+CAMERA_AEC2 = True
 CAMERA_AWB_GAIN = True
+CAMERA_WARMUP_FRAMES = 2
 CAMERA_INIT_RETRIES = 3
 CAMERA_INIT_RETRY_DELAY_MS = 200
 CAMERA_CAPTURE_RETRIES = 3
 CAMERA_CAPTURE_RETRY_DELAY_MS = 40
 CAPTURE_MODE_PREVIEW = "preview"
-# The TFT has a 320x240 panel, but a VGA source downsamples more cleanly than
-# a native QVGA JPEG and produces a sharper live image.
+# All capture modes now use VGA (640x480) because OV5640 captures VGA in the
+# same ~90 ms as QVGA while giving 4x pixels for web preview and cleaner TFT downscaling.
 CAPTURE_MODE_TFT_PREVIEW = "tft_preview"
 CAPTURE_MODE_RECOGNITION = "recognition"
+
+
+def _jpeg_quality(capture_mode):
+    if capture_mode == CAPTURE_MODE_TFT_PREVIEW:
+        return CAMERA_LIVE_JPEG_QUALITY
+    return CAMERA_JPEG_QUALITY
+
 
 def _sleep_ms(milliseconds):
     if milliseconds <= 0:
@@ -126,7 +141,7 @@ class CameraHandler:
     @staticmethod
     def _mode_spec(capture_mode):
         if capture_mode == CAPTURE_MODE_PREVIEW:
-            return FrameSize.QVGA, "QVGA"
+            return FrameSize.VGA, "VGA-PREVIEW"
         if capture_mode == CAPTURE_MODE_TFT_PREVIEW:
             return FrameSize.VGA, "VGA-TFT"
         if capture_mode == CAPTURE_MODE_RECOGNITION:
@@ -134,7 +149,7 @@ class CameraHandler:
         raise ValueError("Unknown camera capture mode: {}".format(capture_mode))
 
     def initialize(self, capture_mode=CAPTURE_MODE_RECOGNITION):
-        """Initialize in web-preview QVGA, TFT-preview VGA, or recognition VGA."""
+        """Initialize in web-preview VGA, TFT-preview VGA, or recognition VGA."""
         if self._camera is not None:
             return
         if Camera is None:
@@ -165,7 +180,7 @@ class CameraHandler:
                     reset_pin=CAMERA_RESET_PIN,
                     pixel_format=PixelFormat.JPEG,
                     frame_size=initial_frame_size,
-                    jpeg_quality=CAMERA_JPEG_QUALITY,
+                    jpeg_quality=_jpeg_quality(capture_mode),
                     fb_count=1,
                     grab_mode=GrabMode.WHEN_EMPTY,
                 )
@@ -174,11 +189,13 @@ class CameraHandler:
                     raise RuntimeError(
                         "Expected OV5640, camera reports {}".format(sensor_name)
                     )
-                # This board mounts the OV5640 module upside down. Applying both
-                # transforms rotates the frame 180 degrees before Face AI sees it.
+                # Sensor flip/mirror orientation. When CAMERA_ROTATION_DEG=90 in
+                # secrets.py, CAMERA_VFLIP flips left<->right and CAMERA_HMIRROR
+                # flips top<->bottom in the rotated portrait image.
                 camera_instance.set_vflip(CAMERA_VFLIP)
                 camera_instance.set_hmirror(CAMERA_HMIRROR)
-                self._apply_sensor_tuning(camera_instance)
+                self._apply_sensor_tuning(camera_instance, capture_mode)
+                self._discard_warmup_frames(camera_instance)
                 last_error = None
                 break
             except Exception as exc:
@@ -219,13 +236,39 @@ class CameraHandler:
         )
 
     @staticmethod
-    def _apply_sensor_tuning(camera_instance):
-        """Apply moderate OV5640 detail tuning without artificial oversharpening."""
-        camera_instance.set_quality(CAMERA_JPEG_QUALITY)
+    def _apply_sensor_tuning(camera_instance, capture_mode=CAPTURE_MODE_RECOGNITION):
+        """Apply crisp OV5640 sharpness, denoise, and balanced indoor AEC tuning."""
+        camera_instance.set_quality(_jpeg_quality(capture_mode))
         camera_instance.set_sharpness(CAMERA_SHARPNESS)
         camera_instance.set_contrast(CAMERA_CONTRAST)
         camera_instance.set_whitebal(True)
         camera_instance.set_awb_gain(CAMERA_AWB_GAIN)
+        for method_name, value in (
+            ("set_saturation", CAMERA_SATURATION),
+            ("set_denoise", CAMERA_DENOISE),
+            ("set_ae_level", CAMERA_AE_LEVEL),
+            ("set_aec2", CAMERA_AEC2),
+            ("set_lenc", True),
+            ("set_bpc", True),
+            ("set_wpc", True),
+            ("set_raw_gma", True),
+        ):
+            setter = getattr(camera_instance, method_name, None)
+            if setter is not None:
+                setter(value)
+
+    @staticmethod
+    def _discard_warmup_frames(camera_instance, count=CAMERA_WARMUP_FRAMES):
+        """Discard initial frames so OV5640 AEC/AWB settle before the first shot."""
+        for _ in range(count):
+            frame = None
+            try:
+                frame = camera_instance.capture()
+            except Exception:
+                pass
+            finally:
+                if frame is not None:
+                    camera_instance.free_buffer()
 
     def is_active(self):
         """Return whether the native driver/XCLK is currently running."""
@@ -246,6 +289,8 @@ class CameraHandler:
         if current_frame_size == frame_size:
             # Avoid a redundant sensor reset/reconfigure when both modes share
             # the exact same hardware resolution (e.g. VGA TFT preview -> VGA recognition).
+            if _jpeg_quality(capture_mode) != _jpeg_quality(self._capture_mode):
+                self._camera.set_quality(_jpeg_quality(capture_mode))
             self._capture_mode = capture_mode
             self._frame_size = frame_size
             return
@@ -256,7 +301,8 @@ class CameraHandler:
         self._camera.reconfigure()
         self._camera.set_vflip(CAMERA_VFLIP)
         self._camera.set_hmirror(CAMERA_HMIRROR)
-        self._apply_sensor_tuning(self._camera)
+        self._apply_sensor_tuning(self._camera, capture_mode)
+        self._discard_warmup_frames(self._camera)
         self._capture_mode = capture_mode
         self._frame_size = frame_size
         print(
@@ -293,6 +339,7 @@ class CameraHandler:
 
         await self._lock.acquire()
         frame = None
+        is_live_preview = (capture_mode or self._capture_mode) == CAPTURE_MODE_TFT_PREVIEW
         try:
             if self._camera is None:
                 self.initialize(capture_mode or CAPTURE_MODE_RECOGNITION)
@@ -306,8 +353,8 @@ class CameraHandler:
                     break
                 except (OSError, ValueError) as exc:
                     if frame is not None:
-                        self._camera.free_buffer()
                         frame = None
+                        self._camera.free_buffer()
                     if attempt >= CAMERA_CAPTURE_RETRIES:
                         raise
                     print(
@@ -318,30 +365,21 @@ class CameraHandler:
                         )
                     )
                     _sleep_ms(CAMERA_CAPTURE_RETRY_DELAY_MS)
-            is_live_preview = (
-                capture_mode == CAPTURE_MODE_TFT_PREVIEW
-                or (capture_mode is None and self._capture_mode == CAPTURE_MODE_TFT_PREVIEW)
-            )
             if not is_live_preview:
                 print("[CAMERA] Captured size={} JPEG=OK".format(size))
             return await processor(frame, size)
         finally:
-            is_live_preview = (
-                capture_mode == CAPTURE_MODE_TFT_PREVIEW
-                or (capture_mode is None and self._capture_mode == CAPTURE_MODE_TFT_PREVIEW)
-            )
-            if frame is not None:
-                self._camera.free_buffer()
+            try:
+                if frame is not None:
+                    self._camera.free_buffer()
+                    if not is_live_preview:
+                        print("[CAMERA] Frame released")
+                frame = None
                 if not is_live_preview:
-                    print("[CAMERA] Frame released")
-            frame = None
-            if not is_live_preview:
-                gc.collect()
-                try:
-                    print("[MEM] after frame free={}".format(gc.mem_free()))
-                except AttributeError:
-                    pass
-            self._lock.release()
+                    gc.collect()
+            finally:
+                # GPIO2 reset and shutdown must work even if the driver fails.
+                self._lock.release()
 
     def deinitialize(self):
         """Release the native driver and explicitly stop ESP32-S3 XCLK."""

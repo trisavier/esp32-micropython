@@ -55,7 +55,11 @@ const records = {
   AccessEvents: []
 };
 
-context.readRecords_ = (sheetName) => records[sheetName] || [];
+let employeeReads = 0;
+context.readRecords_ = (sheetName) => {
+  if (sheetName === "Employees") employeeReads += 1;
+  return records[sheetName] || [];
+};
 context.appendRecord_ = (sheetName, record) => {
   records[sheetName].push({ ...record, _row_number: records[sheetName].length + 2 });
 };
@@ -93,6 +97,7 @@ assert.strictEqual(resolved.employee.id, 12);
 assert.strictEqual(resolved.employee.employee_code, "NV012");
 
 const grantedEventId = "66666666-6666-4666-8666-666666666666";
+employeeReads = 0;
 const granted = context.routeAction_(
   "access.process_fingerprint",
   {
@@ -103,6 +108,7 @@ const granted = context.routeAction_(
   grantedEventId
 );
 assert.strictEqual(granted.access_result, "GRANTED");
+assert.strictEqual(employeeReads, 1);
 assert.strictEqual(granted.door_action, "UNLOCK");
 assert.strictEqual(granted.employee.id, 12);
 assert.strictEqual(records.AccessEvents.length, 1);

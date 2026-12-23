@@ -4,9 +4,30 @@
 > MQTT, còn RC522 được tạm hoãn. REST chỉ có route bind fingerprint credential;
 > quyết định mở cửa không được expose thành REST command từ xa.
 
-> Quyết định đổi persistence sang Google Sheets + Apps Script không thay REST
-> API công khai. `employee_id` vẫn là số nguyên dương để firmware, UI và client
-> hiện tại không phải đổi; repository adapter chịu trách nhiệm ánh xạ storage.
+## Giao diện web và quản trị tại máy chủ
+
+Chạy `.\run-smart-attendance.cmd`. FastAPI phục vụ HTML và API tại
+`http://127.0.0.1:8000`. Các trang HTML nằm ngoài tiền tố `/api/v1`.
+
+| Đường dẫn | Chức năng |
+| --- | --- |
+| `GET /attendance-report` | Báo cáo chấm công và lịch sử ra vào. |
+| `GET /face-enrollment` | Đăng ký nhân viên, khuôn mặt và vân tay. |
+| `GET /camera-preview` | Căn chỉnh camera. |
+| `GET /face-test` | Kiểm tra nhận diện. |
+
+Trên SQLite, bảng tổng hợp `/attendance-report?view=summary` gọi các API bên
+dưới từ máy chủ cục bộ với header `X-Attendance-Admin: 1`.
+
+| Đường dẫn | Chức năng |
+| --- | --- |
+| `GET /api/v1/attendance/admin-status` | Trả về `configured` và `today` theo UTC+7. |
+| `POST /api/v1/attendance/admin-setup` | Nhận `password` dài 10–128 ký tự để tạo mật khẩu lần đầu. |
+| `POST /api/v1/attendance/reset-today` | Nhận `password`, `employee_id`, `attendance_date`, `scope` và `event_ids`. Trả về `deleted_count` và `backup_file`. |
+
+`scope` là `CHECK_OUT` hoặc `ALL`. Gửi đủ mã sự kiện của nhân viên trong ngày
+cho cả hai lựa chọn. Nếu dữ liệu đã thay đổi, API từ chối với HTTP 409.
+Xem [sao lưu và khôi phục](SQLITE.md).
 
 ## 1. Quy ước chung
 

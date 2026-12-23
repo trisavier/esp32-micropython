@@ -1,4 +1,4 @@
-"""Fingerprint access history delegated to the Apps Script persistence gateway."""
+"""Fingerprint access history delegated to the selected repository."""
 
 from __future__ import annotations
 
@@ -6,8 +6,9 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, TypeVar
 
 from backend.schemas import AccessHistoryFilters
+from backend.storage import get_repository
 from backend.sheets_repository import (
-    SheetsRepository,
+    RepositoryActions,
     SheetsRepositoryConnectionError,
     SheetsRepositoryProtocolError,
     SheetsRepositoryResponseError,
@@ -41,11 +42,11 @@ ERROR_TYPES: dict[str, type[AccessServiceError]] = {
 }
 
 
-def _repository() -> SheetsRepository:
-    return SheetsRepository()
+def _repository() -> RepositoryActions:
+    return get_repository()
 
 
-def _call_repository(callback: Callable[[SheetsRepository], ResultT]) -> ResultT:
+def _call_repository(callback: Callable[[RepositoryActions], ResultT]) -> ResultT:
     try:
         return callback(_repository())
     except SheetsRepositoryResponseError as exc:
@@ -53,7 +54,7 @@ def _call_repository(callback: Callable[[SheetsRepository], ResultT]) -> ResultT
         raise error_type(exc.message) from exc
     except (SheetsRepositoryConnectionError, SheetsRepositoryProtocolError, ValueError) as exc:
         raise AccessStorageUnavailableError(
-            "Google Sheets persistence is currently unavailable"
+            "Storage is currently unavailable"
         ) from exc
 
 
@@ -65,13 +66,13 @@ def _parse_timestamp(value: Any) -> datetime:
             parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
         except ValueError as exc:
             raise AccessServiceError(
-                "Apps Script returned an invalid access event timestamp"
+                "Storage returned an invalid access event timestamp"
             ) from exc
     else:
-        raise AccessServiceError("Apps Script returned an invalid access event timestamp")
+        raise AccessServiceError("Storage returned an invalid access event timestamp")
     if parsed.tzinfo is None:
         raise AccessServiceError(
-            "Apps Script returned a timezone-naive access event timestamp"
+            "Storage returned a timezone-naive access event timestamp"
         )
     return parsed.astimezone(VIETNAM_TIMEZONE)
 
@@ -106,7 +107,7 @@ def _normalize_item(record: dict[str, Any]) -> dict[str, Any]:
         }
     except (KeyError, TypeError, ValueError) as exc:
         raise AccessServiceError(
-            "Apps Script returned an invalid access history item"
+            "Storage returned an invalid access history item"
         ) from exc
 
 
@@ -132,5 +133,5 @@ def list_access_events(filters: AccessHistoryFilters) -> dict[str, Any]:
         }
     except (KeyError, TypeError, ValueError) as exc:
         raise AccessServiceError(
-            "Apps Script returned an invalid access event list"
+            "Storage returned an invalid access event list"
         ) from exc

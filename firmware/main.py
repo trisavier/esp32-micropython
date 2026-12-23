@@ -69,6 +69,7 @@ TFT_SHOW_CAMERA_FRAME = bool(
     getattr(device_config, "TFT_SHOW_CAMERA_FRAME", True)
 )
 TFT_ROTATION = int(getattr(device_config, "TFT_ROTATION", 1))
+CAMERA_ROTATION_DEG = int(getattr(device_config, "CAMERA_ROTATION_DEG", 0))
 AUTO_RECOGNIZE_ON_BOOT = bool(
     getattr(device_config, "AUTO_RECOGNIZE_ON_BOOT", False)
 )
@@ -85,11 +86,14 @@ DOOR_RELAY_ACTIVE_HIGH = bool(
 DOOR_UNLOCK_MS = int(getattr(device_config, "DOOR_UNLOCK_MS", 3000))
 DOOR_SERVO_ENABLED = bool(getattr(device_config, "DOOR_SERVO_ENABLED", False))
 DOOR_SERVO_CHANNEL = int(getattr(device_config, "DOOR_SERVO_CHANNEL", 0))
-DOOR_SERVO_CLOSED_ANGLE = int(getattr(device_config, "DOOR_SERVO_CLOSED_ANGLE", 0))
-DOOR_SERVO_OPEN_ANGLE = int(getattr(device_config, "DOOR_SERVO_OPEN_ANGLE", 90))
+DOOR_SERVO_CLOSED_ANGLE = int(getattr(device_config, "DOOR_SERVO_CLOSED_ANGLE", 90))
+DOOR_SERVO_OPEN_ANGLE = int(getattr(device_config, "DOOR_SERVO_OPEN_ANGLE", 0))
 DOOR_SERVO_OPEN_MS = int(getattr(device_config, "DOOR_SERVO_OPEN_MS", 3000))
 STATUS_LEDS_ENABLED = bool(getattr(device_config, "STATUS_LEDS_ENABLED", True))
 STATUS_LED_DRIVER = str(getattr(device_config, "STATUS_LED_DRIVER", "gpio"))
+if DOOR_SERVO_ENABLED:
+    # GPIO47/48 carry I2C for the servo board. Never drive them as LEDs.
+    STATUS_LED_DRIVER = "pca9685"
 FACE_BUTTON_ENABLED = bool(getattr(device_config, "FACE_BUTTON_ENABLED", True))
 FACE_BUTTON_DEBOUNCE_MS = int(
     getattr(device_config, "FACE_BUTTON_DEBOUNCE_MS", 50)
@@ -103,6 +107,16 @@ FACE_TFT_PREVIEW_FRAMES = int(
 FACE_TFT_PREVIEW_INTERVAL_MS = int(
     getattr(device_config, "FACE_TFT_PREVIEW_INTERVAL_MS", 80)
 )
+FACE_AUTO_SCAN_TIMEOUT_SECONDS = int(
+    getattr(device_config, "FACE_AUTO_SCAN_TIMEOUT_SECONDS", 30)
+)
+FACE_AUTO_SCAN_RETRY_DELAY_MS = int(
+    getattr(device_config, "FACE_AUTO_SCAN_RETRY_DELAY_MS", 300)
+)
+# Bound each live request on the LAN. Retries reuse the same event ID.
+FACE_LIVE_REQUEST_MS = 5000
+FACE_LIVE_WAIT_HINT_MS = 1500
+FACE_PREVIEW_FAILURE_LIMIT = 3
 CAMERA_RESET_BUTTON_ENABLED = bool(
     getattr(device_config, "CAMERA_RESET_BUTTON_ENABLED", True)
 )
@@ -268,13 +282,16 @@ def initialize_tft():
     if _tft_display is not None:
         return _tft_display
     try:
-        display = ILI9341Display(rotation=TFT_ROTATION)
+        display = ILI9341Display(
+            rotation=TFT_ROTATION,
+            camera_rotation_deg=CAMERA_ROTATION_DEG,
+        )
         display.initialize()
         display.show_ready()
         _tft_display = display
         print(
-            "[TFT] ILI9341 ready {}x{} rotation={}".format(
-                display.width, display.height, TFT_ROTATION
+            "[TFT] ILI9341 ready {}x{} rotation={} camera_rotation_deg={}".format(
+                display.width, display.height, TFT_ROTATION, CAMERA_ROTATION_DEG
             )
         )
         return display
@@ -287,20 +304,21 @@ def initialize_tft():
 def _tft_call(method_name, *args):
     """Call one display method fail-open so attendance remains available."""
     global _tft_display_failed, _tft_camera_frame_failed
-    if method_name == "show_jpeg" and (
-        not TFT_SHOW_CAMERA_FRAME or _tft_camera_frame_failed
-    ):
+    if method_name == "show_jpeg" and not TFT_SHOW_CAMERA_FRAME:
         return False
     display = initialize_tft()
     if display is None:
         return False
     try:
         getattr(display, method_name)(*args)
+        if method_name == "show_jpeg":
+            # Health reports the last frame. A bad JPEG must not lock out the next one.
+            _tft_camera_frame_failed = False
         return True
     except Exception as exc:
         if method_name == "show_jpeg":
             _tft_camera_frame_failed = True
-            print("[TFT] Camera preview disabled: {}".format(exc))
+            print("[TFT] Skipped preview frame: {}".format(exc))
         else:
             _tft_display_failed = True
             print("[TFT] Disabled after render error: {}".format(exc))
@@ -310,7 +328,10 @@ def _tft_call(method_name, *args):
 def run_tft_smoke_test():
     """REPL helper: color cycle and text, without camera or attendance writes."""
     global _tft_display, _tft_display_failed, _tft_camera_frame_failed
-    display = ILI9341Display(rotation=TFT_ROTATION)
+    display = ILI9341Display(
+        rotation=TFT_ROTATION,
+        camera_rotation_deg=CAMERA_ROTATION_DEG,
+    )
     result = display_smoke_test(display)
     _tft_display = display
     _tft_display_failed = False
@@ -345,10 +366,14 @@ def _elapsed_ms(start):
 class RecognitionRejected(Exception):
     """A structured FastAPI rejection such as NO_FACE or NOT_RECOGNIZED."""
 
-    def __init__(self, status_code, code, message):
+    def __init__(
+        self, status_code, code, message, employee=None, confidence=None
+    ):
         self.status_code = status_code
         self.code = code
         self.message = message
+        self.employee = employee
+        self.confidence = confidence
         super().__init__("HTTP {} {}: {}".format(status_code, code, message))
 
 
@@ -412,22 +437,19 @@ async def _wait_for_finger_release_async(sensor, timeout_ms=10000):
 
 
 async def _block_next_scan_until_finger_removed(sensor):
-    """Never create a second access event while the same finger remains down."""
+    """Observe a quick release. AS608Sensor keeps the latch for longer holds."""
+    return await _wait_for_finger_release_async(sensor, timeout_ms=300)
+
+
+async def _reset_fingerprint_result_ui(sensor=None):
+    """Observe removal during the display interval without adding another wait."""
     started = _ticks_ms()
-    while _elapsed_ms(started) < 10000:
-        try:
-            if sensor.get_image() == STATUS_NO_FINGER:
-                return
-        except AS608Error as exc:
-            await _recover_fingerprint_sensor(sensor, exc)
-            return
-        await _sleep_ms_async(150)
-    print("[AS608] Finger-release wait timed out; rearming scan")
-
-
-async def _reset_fingerprint_result_ui():
-    """Return the indicators to the ready state after a bounded result delay."""
-    await _sleep_ms_async(FINGERPRINT_RESULT_DISPLAY_SECONDS * 1000)
+    display_ms = FINGERPRINT_RESULT_DISPLAY_SECONDS * 1000
+    if sensor is not None:
+        await _wait_for_finger_release_async(sensor, timeout_ms=display_ms)
+    remaining = display_ms - _elapsed_ms(started)
+    if remaining > 0:
+        await _sleep_ms_async(remaining)
     _led_call("off")
     _tft_call("show_ready")
     print("[READY] Fingerprint result cleared; both LEDs off")
@@ -447,11 +469,7 @@ async def _capture_enrollment_sample_async(sensor, slot, timeout_ms=30000):
 
 async def _enroll_fingerprint_async(sensor, finger_id, timeout_ms=30000):
     """Enroll without blocking heartbeat/button tasks while waiting for a finger."""
-    finger_id = int(finger_id)
-    if not 0 <= finger_id < sensor.capacity:
-        raise ValueError(
-            "finger_id must be between 0 and {}".format(sensor.capacity - 1)
-        )
+    finger_id = sensor.require_free_slot(finger_id)
     _tft_call("show_message", "FINGERPRINT", "PLACE FINGER - SAMPLE 1")
     await _capture_enrollment_sample_async(sensor, 1, timeout_ms)
     _tft_call("show_message", "FINGERPRINT", "REMOVE FINGER")
@@ -624,20 +642,23 @@ async def _publish_fingerprint_match(sensor, mqtt, wifi, match):
             else:
                 # Show the employee while the door is open; do not wait for
                 # the closing delay before updating the TFT.
-                servo.open()
-                result["execution_status"] = "UNLOCKING"
-                _led_call("success")
-                _tft_call("show_access_result", result)
                 try:
-                    sleep_ms = getattr(asyncio, "sleep_ms", None)
-                    if sleep_ms is not None:
-                        await sleep_ms(servo.open_ms)
-                    else:
-                        await asyncio.sleep(servo.open_ms / 1000)
+                    servo.open()
+                    result["execution_status"] = "UNLOCKING"
+                    _led_call("success")
+                    _tft_call("show_access_result", result)
+                    await _sleep_ms_async(servo.open_ms)
                 finally:
-                    servo.close()
-                result["execution_status"] = "SERVO_CLOSED_AFTER_PULSE"
-                print("[DOOR] Servo pulse completed; state=CLOSED")
+                    try:
+                        servo.close()
+                    except OSError as exc:
+                        result["execution_status"] = "SERVO_CLOSE_FAILED"
+                        print("[DOOR] Check door manually: {}".format(exc))
+                        _led_call("error")
+                        _tft_call("show_error", "SERVO CLOSE FAILED", "CHECK DOOR")
+                    else:
+                        result["execution_status"] = "SERVO_CLOSED_AFTER_PULSE"
+                        print("[DOOR] Servo pulse completed; close command sent")
     elif status_value == "COMPLETED" and result.get("access_result") == "DENIED":
         _led_call("error")
         _tft_call("show_access_result", result)
@@ -648,8 +669,7 @@ async def _publish_fingerprint_match(sensor, mqtt, wifi, match):
             response.get("error_code", status_value or "ERROR"),
             response.get("message", "TRY AGAIN"),
         )
-    await _wait_for_finger_release_async(sensor)
-    await _reset_fingerprint_result_ui()
+    await _reset_fingerprint_result_ui(sensor)
     return response
 
 
@@ -700,8 +720,7 @@ async def fingerprint_access_once_async(sensor=None, mqtt=None, wifi=None):
                     print("[STAGE9] Fingerprint not enrolled in AS608")
                     _led_call("error")
                     _tft_call("show_error", "NOT ENROLLED", "TRY ANOTHER FINGER")
-                    await _wait_for_finger_release_async(sensor)
-                    await _reset_fingerprint_result_ui()
+                    await _reset_fingerprint_result_ui(sensor)
                     continue
                 return await _publish_fingerprint_match(sensor, mqtt, wifi, match)
             finally:
@@ -738,40 +757,54 @@ async def fingerprint_access_loop_async(sensor=None, mqtt=None, wifi=None):
         # Keep the device heartbeat and face service alive while a disconnected
         # AS608 is being repaired; retry sensor initialization in the background.
         while True:
+            if not _try_claim_device_workflow("fingerprint-scan"):
+                await _sleep_ms_async(100)
+                continue
             try:
                 sensor.initialize()
                 break
             except Exception as exc:
                 print("[AS608] Sensor unavailable; retry in 5s: {}".format(exc))
-                await asyncio.sleep(5)
+            finally:
+                _release_device_workflow("fingerprint-scan")
+            await asyncio.sleep(5)
         print("[STAGE9] AS608 door-access loop ready")
         _tft_call("show_message", "FINGERPRINT", "PLACE ENROLLED FINGER")
         while True:
             if not _try_claim_device_workflow("fingerprint-scan"):
                 await _sleep_ms_async(50)
                 continue
+            retry_sensor = False
             try:
-                try:
-                    match = sensor.scan_once()
-                except AS608Error as exc:
-                    await _recover_fingerprint_sensor(sensor, exc)
-                    continue
+                match = sensor.scan_once()
+            except AS608Error as exc:
+                print("[AS608] Scan failed, pausing sensor: {}".format(exc))
+                retry_sensor = True
             finally:
                 _release_device_workflow("fingerprint-scan")
+            if retry_sensor:
+                # Keep GPIO39 usable between retries on a disconnected reader.
+                await asyncio.sleep(2)
+                if _try_claim_device_workflow("fingerprint-scan"):
+                    try:
+                        sensor.initialize(boot_delay_ms=0)
+                    except Exception as exc:
+                        print("[AS608] Retry failed: {}".format(exc))
+                    finally:
+                        _release_device_workflow("fingerprint-scan")
+                await _sleep_ms_async(300)
+                continue
             if match is None:
                 await _sleep_ms_async(120)
                 continue
             while not _try_claim_device_workflow("fingerprint"):
                 await _sleep_ms_async(50)
-            finger_seen = False
             try:
-                finger_seen = True
                 if not match["matched"]:
                     print("[STAGE9] Fingerprint not enrolled in AS608")
                     _led_call("error")
                     _tft_call("show_error", "NOT ENROLLED", "TRY ANOTHER FINGER")
-                    await _wait_for_finger_release_async(sensor)
-                    await _reset_fingerprint_result_ui()
+                    await _reset_fingerprint_result_ui(sensor)
                     continue
                 try:
                     await _publish_fingerprint_match(sensor, mqtt, wifi, match)
@@ -779,12 +812,9 @@ async def fingerprint_access_loop_async(sensor=None, mqtt=None, wifi=None):
                     print("[STAGE9] Access request failed: {}".format(exc))
                     _led_call("error")
                     _tft_call("show_error", "FINGERPRINT ERROR", str(exc))
-                    await _wait_for_finger_release_async(sensor)
-                    await _reset_fingerprint_result_ui()
+                    await _reset_fingerprint_result_ui(sensor)
             finally:
                 _release_device_workflow("fingerprint")
-                if finger_seen:
-                    await _block_next_scan_until_finger_removed(sensor)
             await _sleep_ms_async(120)
     finally:
         if poll_task is not None:
@@ -961,57 +991,175 @@ def post_recognition(frame, device_id, event_id, correlation_id, server_url):
         status_code,
         error.get("code", "HTTP_ERROR"),
         error.get("message", "FastAPI rejected the image"),
+        employee=error.get("employee"),
+        confidence=error.get("confidence"),
     )
 
 
-async def _recognize_with_resources(camera, wifi, show_prompt=True):
-    """Capture and recognize using already initialized shared resources."""
-    event_id = new_uuid4()
-    correlation_id = new_uuid4()
-    print("[STAGE7] event_id={}".format(event_id))
-    print("[STAGE7] correlation_id={}".format(correlation_id))
+async def _read_async_http_response(reader):
+    """Read headers and any buffered JSON together, within bounded memory."""
+    received = bytearray()
+    while True:
+        chunk = await reader.read(512)
+        if not chunk:
+            raise OSError("Incomplete HTTP headers")
+        received.extend(chunk)
+        end = received.find(b"\r\n\r\n")
+        if end >= 0:
+            if end + 4 > MAX_HTTP_HEADER_BYTES:
+                raise OSError("HTTP response headers are too large")
+            break
+        if len(received) >= MAX_HTTP_HEADER_BYTES:
+            raise OSError("HTTP response headers are too large")
+    lines = bytes(received[:end]).split(b"\r\n")
+    status_parts = lines[0].split(b" ", 2)
+    if len(lines[0]) > 256 or len(status_parts) < 2 or not lines[0].startswith(b"HTTP/"):
+        raise OSError("Invalid HTTP status line")
+    status_code = int(status_parts[1])
+    content_length = None
+    for line in lines[1:]:
+        if line.lower().startswith(b"content-length:"):
+            if content_length is not None:
+                raise OSError("Duplicate HTTP Content-Length")
+            content_length = int(line.split(b":", 1)[1].strip())
+    if content_length is None or not 0 < content_length <= MAX_HTTP_RESPONSE_BYTES:
+        raise OSError("FastAPI returned invalid Content-Length")
+    body = received[end + 4:]
+    if len(body) > content_length:
+        raise OSError("Unexpected data after HTTP body")
+    while len(body) < content_length:
+        part = await reader.read(min(1024, content_length - len(body)))
+        if not part:
+            raise OSError("Server closed before HTTP body was complete")
+        body.extend(part)
+    try:
+        return status_code, json.loads(body.decode("utf-8"))
+    except Exception as exc:
+        raise OSError("FastAPI returned invalid JSON: {}".format(exc))
+
+
+async def post_recognition_async(frame, device_id, event_id, correlation_id, server_url):
+    """Upload a copied JPEG cooperatively so TFT frames continue rendering."""
+    host, port, path = parse_http_url(server_url)
+    boundary, multipart_head, multipart_tail, content_length = build_multipart(
+        frame, device_id, event_id, correlation_id
+    )
+    request_head = (
+        "POST {} HTTP/1.1\r\n"
+        "Host: {}:{}\r\n"
+        "Accept: application/json\r\n"
+        "X-Face-Scan-Region: center\r\n"
+        "Content-Type: multipart/form-data; boundary={}\r\n"
+        "Content-Length: {}\r\n"
+        "Connection: close\r\n\r\n"
+    ).format(path, host, port, boundary, content_length).encode()
+    reader = None
+    writer = None
+    try:
+        reader, writer = await asyncio.open_connection(host, port)
+        # Batch the small headers and trailer with JPEG writes. Drain at
+        # most one 16 KiB slice at a time on boards with a small TCP buffer.
+        writer.write(request_head + multipart_head)
+        view = memoryview(frame)
+        for offset in range(0, len(view), 16384):
+            writer.write(view[offset:offset + 16384])
+            if offset + 16384 < len(view):
+                await writer.drain()
+        writer.write(multipart_tail)
+        await writer.drain()
+        status_code, payload = await _read_async_http_response(reader)
+    finally:
+        if writer is not None:
+            await _close_device_writer(writer)
+    if 200 <= status_code < 300 and payload.get("success") is True:
+        return payload.get("data")
+    error = payload.get("error") or {}
+    raise RecognitionRejected(
+        status_code,
+        error.get("code", "HTTP_ERROR"),
+        error.get("message", "FastAPI rejected the image"),
+        employee=error.get("employee"),
+        confidence=error.get("confidence"),
+    )
+
+
+async def _upload_face(wifi, frame, event_id, correlation_id, check_reset=None, timeout_ms=None):
+    """Retry transport errors with the same event, preserving a healthy Wi-Fi link."""
+    request_ms = HTTP_TIMEOUT_SECONDS * 1000
+    if timeout_ms is not None:
+        request_ms = min(request_ms, timeout_ms)
+    for attempt in range(HTTP_RETRY_COUNT + 1):
+        try:
+            if check_reset is not None:
+                check_reset()
+            await wifi.ensure_connected()
+            if check_reset is not None:
+                check_reset()
+            return await _wait_for_ms(
+                post_recognition_async(frame, DEVICE_ID, event_id, correlation_id, SERVER_URL),
+                request_ms,
+            )
+        except (OSError, asyncio.TimeoutError) as exc:
+            if attempt >= HTTP_RETRY_COUNT:
+                raise
+            print("[FACE] Transport retry {}: {}".format(attempt + 1, exc))
+            await _sleep_ms_async(150 * (attempt + 1))
+
+
+async def _recognize_with_resources(
+    camera, wifi, show_prompt=True, quiet_rejections=(), session_state=None
+):
+    """Release the native frame before waiting for HTTP, including web/MQTT scans."""
+    generation = session_state["ui_generation"] if session_state is not None else None
+
+    def check_reset():
+        if session_state is not None and session_state["ui_generation"] != generation:
+            raise CameraSessionCancelled("Camera reset during recognition")
+
     _led_call("processing")
     if show_prompt:
         _tft_call("show_message", "FACE CAMERA", "LOOK AT CAMERA")
 
-    async def upload_frame(frame, size):
-        del size
-        if _tft_call("show_jpeg", frame):
+    async def copy_frame(frame, size):
+        check_reset()
+        if _tft_call("show_jpeg", frame, False):
             _tft_call("show_recognizing_overlay")
         else:
             _tft_call("show_message", "FACE CAMERA", "RECOGNIZING")
-        last_transport_error = None
-        total_attempts = HTTP_RETRY_COUNT + 1
-        for attempt in range(1, total_attempts + 1):
-            await wifi.ensure_connected()
-            try:
-                print("[HTTP] attempt={}/{}".format(attempt, total_attempts))
-                return post_recognition(
-                    frame,
-                    DEVICE_ID,
-                    event_id,
-                    correlation_id,
-                    SERVER_URL,
-                )
-            except RecognitionRejected:
-                raise
-            except OSError as exc:
-                last_transport_error = exc
-                print("[HTTP] transport error: {}".format(exc))
-                if attempt < total_attempts:
-                    await wifi.reconnect()
-        raise last_transport_error
+        return bytes(frame)
 
     try:
-        result = await camera.process_frame(
-            upload_frame,
-            capture_mode=CAPTURE_MODE_RECOGNITION,
-        )
+        frame = await camera.process_frame(copy_frame, capture_mode=CAPTURE_MODE_RECOGNITION)
+        check_reset()
+        if session_state is None:
+            result = await _upload_face(wifi, frame, new_uuid4(), new_uuid4())
+        else:
+            # Only cancel the upload on GPIO2. Keep the web/MQTT handler alive
+            # to return CAMERA_RESET and release the shared camera workflow.
+            task = asyncio.create_task(
+                _upload_face(wifi, frame, new_uuid4(), new_uuid4(), check_reset)
+            )
+            session_state["single_upload"] = task
+            try:
+                result = await task
+            except asyncio.CancelledError:
+                check_reset()
+                raise
+            finally:
+                session_state["single_upload"] = None
+        check_reset()
     except RecognitionRejected as exc:
-        _led_call("error")
-        _tft_call("show_error", exc.code, exc.message)
+        check_reset()
+        if exc.code in quiet_rejections:
+            _led_call("off")
+        else:
+            _led_call("error")
+            _tft_call("show_error", exc.code, exc.message)
+        raise
+    except CameraSessionCancelled:
         raise
     except Exception as exc:
+        check_reset()
         _led_call("error")
         _tft_call("show_error", "CAMERA ERROR", str(exc))
         raise
@@ -1149,6 +1297,7 @@ async def _return_to_ready_after_delay(session_state, ui_generation):
     if (
         session_state["ui_generation"] != ui_generation
         or session_state["operation_busy"]
+        or _active_device_workflow in ("fingerprint", "fingerprint-enroll")
     ):
         return
     _led_call("off")
@@ -1170,79 +1319,93 @@ def _schedule_ready_reset(session_state):
 
 async def _reset_camera_and_ui(camera, wifi, session_state):
     """Force local camera/UI idle without pretending to undo attendance."""
+    global _tft_camera_frame_failed
     session_state["reset_requested"] = True
     session_state["ui_generation"] += 1
+    upload = session_state.get("single_upload")
+    if upload is not None:
+        upload.cancel()
     ready_task = session_state.get("ready_task")
     if ready_task is not None:
         ready_task.cancel()
         session_state["ready_task"] = None
-    _led_call("off")
-    _tft_call("show_message", "RESET CAMERA", "PLEASE WAIT")
+    if _active_device_workflow in (None, "camera"):
+        _led_call("off")
+        _tft_call("show_message", "RESET CAMERA", "PLEASE WAIT")
     print("[RESET] Camera/UI reset requested on GPIO2")
     try:
         await camera.shutdown()
+    except Exception as exc:
+        print("[RESET] Camera shutdown error: {}".format(exc))
     finally:
+        _tft_camera_frame_failed = False
         session_state["preview_active"] = False
         session_state["tft_preview_active"] = False
         wifi.set_low_latency(False)
-        _led_call("off")
-        _tft_call("show_ready")
+        if _active_device_workflow in (None, "camera"):
+            _led_call("off")
+            _tft_call("show_ready")
         session_state["reset_requested"] = False
     print("[RESET] Camera idle and UI ready")
 
 
-async def _show_face_preview(camera, session_state, ui_generation):
-    """Render a smaller live preview before the full VGA recognition capture."""
+async def _show_face_preview(
+    camera, session_state, ui_generation, start_screen=True, frame_count=None,
+    frame_sink=None,
+):
+    """Draw a VGA frame and optionally share that exact JPEG with the uploader."""
     if not TFT_ENABLED or not TFT_SHOW_CAMERA_FRAME:
         return False
 
+    if start_screen:
+        _tft_call("start_camera_preview")
+        _tft_call("show_camera_overlay")
+    # Paint the viewfinder before powering the sensor, so the button gives
+    # visible feedback immediately even if OV5640 initialization takes time.
     await camera.prepare(CAPTURE_MODE_TFT_PREVIEW)
-    _tft_call("start_camera_preview")
     displayed = False
-    overlay_drawn = False
+    frames = FACE_TFT_PREVIEW_FRAMES if frame_count is None else frame_count
 
-    async def render_frame(frame, size):
-        nonlocal overlay_drawn
-        del size
-        # Probe only the first live-preview frame; subsequent frames skip the
-        # pixel sampling loop and serial print to keep the preview smooth.
-        rendered = _tft_call("show_jpeg", frame, not overlay_drawn)
-        if rendered:
-            if not overlay_drawn:
-                _tft_call("show_camera_overlay")
-                overlay_drawn = True
-            else:
-                _tft_call("draw_scan_region")
-        return rendered
+    async def copy_frame(frame, size):
+        # Return the sole native buffer BEFORE JPEG decode and SPI transfer.
+        # The sensor can then expose the next frame while the TFT draws.
+        return bytes(frame)
 
     try:
-        for frame_index in range(FACE_TFT_PREVIEW_FRAMES):
+        for frame_index in range(frames):
             if session_state["ui_generation"] != ui_generation:
                 raise CameraSessionCancelled("Camera reset during TFT preview")
             frame_started_ms = _ticks_ms()
-            frame_displayed = await camera.process_frame(
-                render_frame,
+            jpeg = await camera.process_frame(
+                copy_frame,
                 capture_mode=CAPTURE_MODE_TFT_PREVIEW,
             )
-            if not frame_displayed:
+            if session_state["ui_generation"] != ui_generation:
+                raise CameraSessionCancelled("Camera reset during TFT preview")
+            if not _tft_call("show_jpeg", jpeg, False):
                 break
+            if frame_sink is not None:
+                frame_sink["frame"] = jpeg
+            jpeg = None
+            _tft_call("draw_scan_region")
             displayed = True
-            if frame_index == 0 or frame_index + 1 == FACE_TFT_PREVIEW_FRAMES:
+            if start_screen and (frame_index == 0 or frame_index + 1 == frames):
                 print(
                     "[TFT] Live preview frame {}/{} render_ms={}".format(
                         frame_index + 1,
-                        FACE_TFT_PREVIEW_FRAMES,
+                        frames,
                         _elapsed_ms(frame_started_ms),
                     )
                 )
             if session_state["ui_generation"] != ui_generation:
                 raise CameraSessionCancelled("Camera reset during TFT preview")
-            if frame_index + 1 < FACE_TFT_PREVIEW_FRAMES:
+            if frame_index + 1 < frames:
                 await _sleep_ms_async(FACE_TFT_PREVIEW_INTERVAL_MS)
     finally:
         # Reclaim preview allocations once at the end instead of stalling after
         # every individual frame across the 8 MB PSRAM heap.
-        gc.collect()
+        if frame_count != 1:
+            gc.collect()
     return displayed
 
 
@@ -1269,30 +1432,189 @@ def run_tft_camera_preview_test():
 
 
 async def _run_face_recognition_session(camera, wifi, session_state):
-    """Show a live face preview, recognize once, then return to cool idle."""
+    """Take one requested shot. The captured VGA JPEG is also the TFT image."""
     session_state["preview_active"] = False
     session_state["tft_preview_active"] = False
-    ui_generation = session_state["ui_generation"]
+    generation = session_state["ui_generation"]
     wifi.set_low_latency(True)
     try:
-        session_state["tft_preview_active"] = True
-        try:
-            preview_displayed = await _show_face_preview(
-                camera,
-                session_state,
-                ui_generation,
-            )
-        finally:
-            session_state["tft_preview_active"] = False
-        if session_state["ui_generation"] != ui_generation:
-            raise CameraSessionCancelled("Camera reset before recognition")
+        _tft_call("start_camera_preview")
+        _tft_call("show_camera_overlay")
         await camera.prepare(CAPTURE_MODE_RECOGNITION)
+        if session_state["ui_generation"] != generation:
+            raise CameraSessionCancelled("Camera reset before recognition")
         return await _recognize_with_resources(
-            camera,
-            wifi,
-            show_prompt=not preview_displayed,
+            camera, wifi, show_prompt=False, session_state=session_state
         )
     finally:
+        await _cool_down_device(camera, wifi, session_state)
+
+
+async def _run_face_watch_session(camera, wifi, session_state):
+    """Preview until one known face is recorded or the scan times out."""
+    if not TFT_ENABLED or not TFT_SHOW_CAMERA_FRAME:
+        return await _run_face_recognition_session(camera, wifi, session_state)
+
+    ui_generation = session_state["ui_generation"]
+    started_ms = _ticks_ms()
+    preview_started = False
+    upload = None
+    upload_state = None
+    last_attempt_ms = None
+
+    def show_completed_identity(error):
+        if not (
+            isinstance(error, RecognitionRejected)
+            and error.code in ("ATTENDANCE_ALREADY_COMPLETED", "DUPLICATE_ATTENDANCE")
+        ):
+            return None
+        employee = error.employee if isinstance(error.employee, dict) else {}
+        name = employee.get("full_name") or employee.get("employee_code") or "ATTENDANCE"
+        label = "DONE TODAY" if error.code == "ATTENDANCE_ALREADY_COMPLETED" else "ALREADY SCANNED"
+        _led_call("off")
+        _tft_call("show_message", name, label)
+        print("[FACE] Recognized {} but attendance is {}".format(name, error.code))
+        return {
+            "employee": employee,
+            "attendance_action": None,
+            "attendance_status": error.code,
+            "confidence": error.confidence,
+        }
+
+    async def upload_snapshot(frame, outcome):
+        try:
+            outcome["result"] = await _upload_face(
+                wifi, frame, outcome["event_id"], outcome["correlation_id"], check_reset,
+                timeout_ms=FACE_LIVE_REQUEST_MS,
+            )
+        except Exception as exc:
+            outcome["error"] = exc
+        finally:
+            outcome["done"] = True
+
+    def check_reset():
+        if session_state["ui_generation"] != ui_generation:
+            raise CameraSessionCancelled("Camera reset during face watch")
+
+    def server_error(message):
+        # The server might have committed before its reply was lost.
+        _led_call("error")
+        _tft_call("show_error", "SERVER TIMEOUT", "CHECK WEB")
+        return RecognitionRejected(504, "SERVER_TIMEOUT", message)
+
+    wifi.set_low_latency(True)
+    deadline_ms = FACE_AUTO_SCAN_TIMEOUT_SECONDS * 1000
+    preview_failures = 0
+    try:
+        while True:
+            check_reset()
+            # A request admitted before the deadline can finish afterwards.
+            # Consume it before starting another blocking capture/render.
+            if upload_state is not None and upload_state["done"]:
+                error = upload_state.get("error")
+                result = upload_state.get("result")
+                upload = None
+                upload_state = None
+                print("[FACE] reply_ms={} total_ms={} status={}".format(
+                    _elapsed_ms(last_attempt_ms), _elapsed_ms(started_ms),
+                    "OK" if error is None else getattr(error, "code", "ERROR"),
+                ))
+                if error is None:
+                    if not isinstance(result, dict):
+                        raise ValueError("Missing attendance result")
+                    _led_call("success")
+                    _tft_call("show_attendance_result", result, "FACE")
+                    return result
+                completed = show_completed_identity(error)
+                if completed is not None:
+                    return completed
+                if isinstance(error, (asyncio.TimeoutError, OSError)):
+                    raise server_error(str(error) or "Missing server reply")
+                if not isinstance(error, RecognitionRejected):
+                    raise error
+                if error.code not in ("NO_FACE", "NOT_RECOGNIZED"):
+                    _led_call("error")
+                    _tft_call("show_error", error.code, error.message)
+                    raise error
+                _tft_call(
+                    "show_face_waiting_overlay",
+                    "NO FACE" if error.code == "NO_FACE" else "UNKNOWN FACE",
+                )
+            if _elapsed_ms(started_ms) >= deadline_ms:
+                if upload_state is None:
+                    break
+                raise server_error("Missing server reply")
+            if (upload_state is not None and not upload_state.get("hint")
+                    and _elapsed_ms(last_attempt_ms) >= FACE_LIVE_WAIT_HINT_MS):
+                upload_state["hint"] = True
+                _tft_call("show_face_waiting_overlay", "WAITING SERVER")
+            if preview_failures >= FACE_PREVIEW_FAILURE_LIMIT:
+                # Stop retrying the display for this scan only. The pending
+                # request may already have recorded attendance on the server.
+                if upload_state is not None:
+                    await _sleep_ms_async(15)
+                    continue
+                # A TFT decoder fault must not disable attendance.
+                await camera.prepare(CAPTURE_MODE_RECOGNITION)
+                check_reset()
+                return await _recognize_with_resources(camera, wifi, session_state=session_state)
+
+            ready = upload_state is None and (
+                last_attempt_ms is None or _elapsed_ms(last_attempt_ms) >= FACE_AUTO_SCAN_RETRY_DELAY_MS
+            )
+            preview_frame = {} if ready else None
+            session_state["tft_preview_active"] = True
+            try:
+                display_ok = await _show_face_preview(
+                    camera, session_state, ui_generation, start_screen=not preview_started,
+                    frame_count=1, frame_sink=preview_frame,
+                )
+            finally:
+                session_state["tft_preview_active"] = False
+            check_reset()
+            preview_started = True
+            if not display_ok:
+                preview_failures += 1
+                # Yield to HTTP and GPIO2 before fetching a fresh camera buffer.
+                await _sleep_ms_async(18)
+                continue
+            preview_failures = 0
+            if ready and _elapsed_ms(started_ms) < deadline_ms:
+                frame = preview_frame.pop("frame", None)
+                if frame is None:
+                    raise ValueError("Missing VGA preview frame")
+                upload_state = {
+                    "done": False, "event_id": new_uuid4(), "correlation_id": new_uuid4(),
+                }
+                last_attempt_ms = _ticks_ms()
+                print("[FACE] upload_ms={} jpeg_bytes={}".format(
+                    _elapsed_ms(started_ms), len(frame)
+                ))
+                upload = asyncio.create_task(upload_snapshot(frame, upload_state))
+                frame = None
+            # Keep TCP progressing between blocking JPEG/SPI calls. End this
+            # window as soon as the reply arrives or GPIO2 cancels the scan.
+            if upload_state is not None:
+                for _ in range(12 if ready else 5):
+                    if upload_state["done"]:
+                        break
+                    await _sleep_ms_async(9)
+                    check_reset()
+            else:
+                await _sleep_ms_async(18)
+
+        _led_call("error")
+        _tft_call("show_error", "SCAN TIMEOUT", "TRY AGAIN")
+        raise RecognitionRejected(
+            408, "SCAN_TIMEOUT", "No registered face found during the scan"
+        )
+    finally:
+        if upload is not None and upload_state is not None and not upload_state["done"]:
+            upload.cancel()
+            try:
+                await upload
+            except asyncio.CancelledError:
+                pass
         session_state["tft_preview_active"] = False
         await _cool_down_device(camera, wifi, session_state)
 
@@ -1372,12 +1694,9 @@ async def _mqtt_command_loop(
                         result={"finger_id": enrolled_id},
                         message="Fingerprint enrollment completed",
                     )
+                    await _reset_fingerprint_result_ui(sensor)
                 finally:
                     _release_device_workflow("fingerprint-enroll")
-                await _block_next_scan_until_finger_removed(sensor)
-                await _sleep_ms_async(FINGERPRINT_RESULT_DISPLAY_SECONDS * 1000)
-                _led_call("off")
-                _tft_call("show_ready")
                 continue
 
             mqtt.publish_command_response(
@@ -1388,20 +1707,26 @@ async def _mqtt_command_loop(
             )
         except Exception as exc:
             print("[STAGE10] Command {} failed: {}".format(action, exc))
-            _led_call("error")
-            _tft_call("show_error", "COMMAND FAILED", str(exc))
+            cancelled = isinstance(exc, CameraSessionCancelled)
+            show_error = not cancelled and _active_device_workflow is None
+            if show_error:
+                _led_call("error")
+                _tft_call("show_error", "COMMAND FAILED", str(exc))
             try:
                 mqtt.publish_command_response(
                     command,
                     "FAILED",
-                    error_code="COMMAND_EXECUTION_FAILED",
+                    error_code="CAMERA_RESET" if cancelled else "COMMAND_EXECUTION_FAILED",
                     message=str(exc),
                 )
             except Exception as response_error:
                 print("[STAGE10] Response publish failed: {}".format(response_error))
-            await _sleep_ms_async(FINGERPRINT_RESULT_DISPLAY_SECONDS * 1000)
-            _led_call("off")
-            _tft_call("show_ready")
+            if show_error:
+                generation = session_state["ui_generation"]
+                await _sleep_ms_async(FINGERPRINT_RESULT_DISPLAY_SECONDS * 1000)
+                if generation == session_state["ui_generation"] and _active_device_workflow is None:
+                    _led_call("off")
+                    _tft_call("show_ready")
 
 
 async def _face_button_loop(button, camera, wifi, session_state):
@@ -1409,18 +1734,16 @@ async def _face_button_loop(button, camera, wifi, session_state):
     poll_ms = 20
     print("[BUTTON] Face scan ready on GPIO39")
     while True:
-        if not button.is_pressed():
+        if not button.consume_press():
             await _sleep_ms_async(poll_ms)
             continue
 
         await _sleep_ms_async(FACE_BUTTON_DEBOUNCE_MS)
-        if not button.is_pressed():
-            continue
 
         if _claim_camera_operation(session_state):
             print("[BUTTON] Face scan requested")
             try:
-                await _run_face_recognition_session(camera, wifi, session_state)
+                await _run_face_watch_session(camera, wifi, session_state)
             except CameraSessionCancelled as exc:
                 print("[BUTTON] {}".format(exc))
             except RecognitionRejected as exc:
@@ -1439,6 +1762,7 @@ async def _face_button_loop(button, camera, wifi, session_state):
         while button.is_pressed():
             await _sleep_ms_async(poll_ms)
         await _sleep_ms_async(FACE_BUTTON_DEBOUNCE_MS)
+        button.clear_press_latch()
 
 
 async def _camera_reset_button_loop(button, camera, wifi, session_state):
@@ -1504,6 +1828,7 @@ async def _handle_device_request(method, path, writer, camera, wifi, session_sta
                             and TFT_SHOW_CAMERA_FRAME
                             and not _tft_camera_frame_failed
                         ),
+                        "camera_rotation_deg": CAMERA_ROTATION_DEG,
                         "operation_busy": session_state["operation_busy"],
                         "reset_requested": session_state["reset_requested"],
                         "ip": wifi.wlan.ifconfig()[0],
@@ -1543,7 +1868,7 @@ async def _handle_device_request(method, path, writer, camera, wifi, session_sta
                 200,
                 {
                     "success": True,
-                    "data": {"preview_active": True, "frame_size": "QVGA"},
+                    "data": {"preview_active": True, "frame_size": "VGA"},
                     "error": None,
                 },
             )
@@ -1613,9 +1938,11 @@ async def _handle_device_request(method, path, writer, camera, wifi, session_sta
                     capture_mode=CAPTURE_MODE_PREVIEW,
                 )
             finally:
-                if not keep_camera_active:
-                    await _cool_down_device(camera, wifi, session_state)
-                _release_camera_operation(session_state)
+                try:
+                    if not keep_camera_active:
+                        await _cool_down_device(camera, wifi, session_state)
+                finally:
+                    _release_camera_operation(session_state)
             return
 
         if method == "POST" and path == "/recognize":
@@ -1760,10 +2087,16 @@ async def device_server_async(wifi=None, mqtt=None, fingerprint_sensor=None):
         raise ValueError("FACE_TFT_PREVIEW_FRAMES must be between 1 and 20")
     if not 0 <= FACE_TFT_PREVIEW_INTERVAL_MS <= 500:
         raise ValueError("FACE_TFT_PREVIEW_INTERVAL_MS must be between 0 and 500")
+    if not 10 <= FACE_AUTO_SCAN_TIMEOUT_SECONDS <= 120:
+        raise ValueError("FACE_AUTO_SCAN_TIMEOUT_SECONDS must be between 10 and 120")
+    if not 0 <= FACE_AUTO_SCAN_RETRY_DELAY_MS <= 2000:
+        raise ValueError("FACE_AUTO_SCAN_RETRY_DELAY_MS must be between 0 and 2000")
     if not 20 <= CAMERA_RESET_BUTTON_DEBOUNCE_MS <= 500:
         raise ValueError(
             "CAMERA_RESET_BUTTON_DEBOUNCE_MS must be between 20 and 500"
         )
+    if CAMERA_ROTATION_DEG not in (0, 90, 180, 270):
+        raise ValueError("CAMERA_ROTATION_DEG must be 0, 90, 180, or 270")
 
     initialize_tft()
     wifi = wifi or WiFiManager(
@@ -1783,6 +2116,7 @@ async def device_server_async(wifi=None, mqtt=None, fingerprint_sensor=None):
         "last_preview_ms": _ticks_ms(),
         "operation_busy": False,
         "ui_generation": 0,
+        "single_upload": None,
         "ready_task": None,
         "reset_requested": False,
     }
@@ -1907,6 +2241,8 @@ async def configured_services_async():
                 wifi=shared_wifi,
             )
         )
+    elif shared_mqtt is not None:
+        tasks.append(shared_mqtt.poll_forever(shared_wifi))
     if not tasks:
         return None
     tasks.append(_connection_status_loop(shared_wifi, shared_mqtt))

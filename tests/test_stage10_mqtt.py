@@ -2,7 +2,16 @@
 
 import json
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
+
+from backend.fingerprint_service import (
+    FingerprintInactiveError,
+    FingerprintNotRegisteredError,
+    FingerprintSlotConflictError,
+    FingerprintStorageUnavailableError,
+)
+from backend.main import command_enroll_fingerprint
+from backend.schemas import FingerprintEnrollCommandInput
 
 from backend.mqtt_service import MqttService, handle_command_response
 
@@ -24,6 +33,49 @@ class FakeBackendMqttClient:
 
 
 class Stage10MqttCommandTests(unittest.TestCase):
+    def test_enrollment_publishes_only_for_explicitly_unbound_slot(self):
+        device = "esp32-s3-cam-01"
+        data = FingerprintEnrollCommandInput(finger_id=0)
+        with (
+            patch("backend.main.get_mqtt_service") as get_service,
+            patch("backend.fingerprint_service.resolve_fingerprint_credential") as resolve,
+        ):
+            mqtt = get_service.return_value
+            mqtt.device_status.return_value = {"status": "OFFLINE"}
+            self.assertEqual(409, command_enroll_fingerprint(data, device).status_code)
+            resolve.assert_not_called()
+            mqtt.device_status.return_value = {"status": "ONLINE"}
+            resolve.return_value = {"employee_id": 41}
+            with self.assertRaises(FingerprintSlotConflictError):
+                command_enroll_fingerprint(data, device)
+            resolve.assert_called_once_with(device, 0)
+            for error in (FingerprintInactiveError, FingerprintStorageUnavailableError):
+                resolve.side_effect = error("slot state uncertain")
+                with self.assertRaises(error):
+                    command_enroll_fingerprint(data, device)
+            mqtt.publish_command.assert_not_called()
+            resolve.side_effect = FingerprintNotRegisteredError("unused slot")
+            mqtt.publish_command.return_value = {"status": "PUBLISHED"}
+            command_enroll_fingerprint(data, device)
+            mqtt.publish_command.assert_called_once_with(device, "enroll-fingerprint", {"finger_id": 0})
+
+    def test_replayed_online_cannot_revive_offline_device(self):
+        service = MqttService()
+        device = "esp32-s3-cam-01"
+
+        def heartbeat(status, retained):
+            service._on_message(None, None, Mock(
+                topic=f"smart-attendance/{device}/status", retain=retained,
+                payload=json.dumps({"schema_version": "1.0", "device_id": device,
+                                    "status": status, "uptime_ms": 200}).encode(),
+            ))
+
+        heartbeat("OFFLINE", True)
+        heartbeat("ONLINE", True)
+        self.assertEqual("OFFLINE", service.device_status(device)["status"])
+        heartbeat("ONLINE", False)
+        self.assertEqual("ONLINE", service.device_status(device)["status"])
+
     def test_backend_publishes_command_and_tracks_device_completion(self):
         client = FakeBackendMqttClient()
         service = MqttService()

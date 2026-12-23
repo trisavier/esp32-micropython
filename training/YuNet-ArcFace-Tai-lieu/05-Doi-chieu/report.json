@@ -1,0 +1,15 @@
+{
+  "source": "ShiqiYu/libfacedetection.train weights/yunet_n.pth",
+  "revision": "dca340aa082c71081a68d17db8e58b33a58a914b",
+  "validation": "WIDER FACE val, resize 640x640, IoU 0.5",
+  "samples": 3226,
+  "ap_easy": 0.900337,
+  "ap_medium": 0.870005,
+  "ap_hard": 0.6995,
+  "mean": 0.8232806666666667,
+  "device": "cpu",
+  "format": "ONNX",
+  "sha256": "137c2d46b71b8efa7ff520f60ae67dbdf7eaf3fab05155682d6f2acf5f477271",
+  "cv2_compare_cases": 24,
+  "cv2_compare_passed": 24
+}

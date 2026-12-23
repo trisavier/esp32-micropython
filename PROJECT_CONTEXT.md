@@ -13,12 +13,13 @@ Chỉ triển khai các chức năng:
 
 1. Chấm công bằng khuôn mặt qua FastAPI.
 2. Kiểm soát mở cửa bằng cảm biến vân tay AS608.
-3. Hai LED thường báo trạng thái: xanh GPIO47 và đỏ GPIO48.
-5. Không dùng servo. Relay/cơ cấu cửa là tùy chọn và mặc định tắt cho tới khi
-   xác nhận phần cứng, nguồn riêng và GPIO an toàn.
-6. Google Sheets là kho dữ liệu chính, được truy cập qua Google Apps Script Web App.
+3. Hai LED báo trạng thái qua PCA9685, xanh CH1 và đỏ CH2.
+4. Servo SG90 cắm trực tiếp ở CH0 của PCA9685 để mô phỏng cửa.
+5. Relay và buzzer đều tắt.
+6. Từ 24/12/2026, FastAPI dùng SQLite theo `docs/SQLITE.md`. Các mô tả cũ về
+   Google Sheets chỉ áp dụng cho cấu hình `google_sheets`.
 7. MQTT Mosquitto dùng cho heartbeat, event, command và response.
-8. Node-RED Dashboard cơ bản.
+8. FastAPI phục vụ báo cáo, đăng ký nhân viên và các trang kiểm tra camera.
 9. Chống chấm công lặp trong 30 giây.
 10. Mỗi ngày tối đa một CHECK_IN và một CHECK_OUT.
 11. Một ca làm cố định.
@@ -76,14 +77,14 @@ Camera pin cố định:
 
 Ngoại vi:
 
-- TFT ILI9341 SCK = GPIO42, MOSI = GPIO41, MISO = GPIO40.
-- TFT CS = GPIO21, DC = GPIO1; RESET và backlight không chiếm GPIO.
+- TFT ILI9341 SCK = GPIO42, MOSI = GPIO41, MISO không nối.
+- TFT CS = GPIO21, DC = GPIO1, RESET = GPIO40. Backlight không chiếm GPIO.
 - TFT touch và khe microSD không sử dụng.
 - AS608 ESP_RX = GPIO14.
 - AS608 ESP_TX = GPIO38.
 - Nút CANCEL/RESET camera = GPIO2, active-low, nối giữa GPIO2 và GND.
-- LED xanh thường = GPIO47, active-high, nối tiếp điện trở 220–330 Ω xuống GND.
-- LED đỏ thường = GPIO48, active-high, nối tiếp điện trở 220–330 Ω xuống GND.
+- Tín hiệu CH1 của PCA9685 nối đến LED xanh qua điện trở nối tiếp.
+- Tín hiệu CH2 của PCA9685 nối đến LED đỏ qua điện trở nối tiếp.
 - Nút quét mặt = GPIO39, active-low, nối giữa GPIO39 và GND, dùng pull-up nội bộ.
 - Kết quả face giữ trên TFT/LED 5 giây; sau đó hai LED tắt và TFT trở về READY.
 
@@ -92,15 +93,14 @@ Không sử dụng:
 - GPIO35, GPIO36, GPIO37 vì PSRAM.
 - GPIO0, GPIO3, GPIO45, GPIO46 vì boot/strapping.
 - GPIO43, GPIO44 vì UART debug.
-- GPIO19/20 là USB native nhưng được dùng làm I2C SDA/SCL cho PCA9685 trong
-  cấu hình hiện tại; board nạp qua CH343/UART0 ở GPIO43/44 nên không dùng USB
-  native đồng thời.
+- GPIO19/20 dành cho USB native. Board nạp qua CH343/UART0 ở GPIO43/44.
 
 Lưu ý:
 
 - GPIO38, GPIO39 và GPIO40 vốn liên quan microSD, vì vậy không cắm thẻ và không khởi tạo SD.
-- PCA9685 SDA=GPIO47, SCL=GPIO48, servo SG90 ở channel 0 chỉ mô phỏng cửa;
-  hai LED trạng thái được tháo/tắt khi dùng I2C, relay vẫn tắt mặc định.
+- PCA9685 dùng I2C0 ở địa chỉ 0x40, SDA=GPIO47, SCL=GPIO48. I2C1 dành cho
+  camera OV5640 trên GPIO4 và GPIO5. Hai GPIO47 và GPIO48
+  chỉ dùng cho I2C. Servo và hai LED dùng chung một bộ điều khiển PCA9685.
 - TFT chỉ nhận logic 3.3V từ ESP32; phải xác nhận điện áp VCC/backlight đúng theo
   module thật trước khi cấp nguồn.
 - Kiểm tra điện áp UART TX của AS608 trước khi nối với ESP32.
@@ -140,10 +140,9 @@ Firmware phải sử dụng:
 - machine.UART cho AS608.
 - machine.SPI cho TFT ILI9341.
 - Native `jpeg` decoder của camera firmware để đưa JPEG QVGA/VGA lên TFT RGB565.
-- machine.Pin cho hai LED thường xanh GPIO47 và đỏ GPIO48.
+- machine.I2C cho PCA9685 điều khiển servo và hai LED.
 - machine.Pin `PULL_UP` cho nút quét mặt GPIO39; debounce 50 ms và chờ thả nút.
 - machine.Pin `PULL_UP` cho nút CANCEL/RESET GPIO2.
-- neopixel cho RGB.
 - network.WLAN cho Wi-Fi.
 - machine.WDT sau khi hệ thống đã ổn định.
 
@@ -176,8 +175,7 @@ ESP32 Camera
 → matching
 → employee_id
 → AttendanceService
-→ Apps Script Web API
-→ Google Sheets
+→ giao dịch SQLite trong FastAPI
 → trả kết quả cho ESP32.
 
 Khuôn mặt chỉ dùng chấm công, không mở cửa.
@@ -187,35 +185,35 @@ Luồng vân tay:
 AS608
 → tìm Finger ID
 → ESP32 publish MQTT `ACCESS_REQUEST`
-→ FastAPI chuyển yêu cầu tới Apps Script
-→ Apps Script kiểm tra device + fingerprint credential + employee
-→ ghi `AccessEvents` với `GRANTED` hoặc `DENIED`
+→ FastAPI kiểm tra thiết bị, liên kết vân tay và nhân viên trong SQLite
+→ ghi `access_events` với `GRANTED` hoặc `DENIED`
 → FastAPI publish response
 → ESP32 hiển thị tên/kết quả trên TFT và hai LED
-→ chỉ kích relay cục bộ nếu `GRANTED` và relay đã được cấu hình an toàn.
+→ chỉ mở SG90 khi có `GRANTED`.
 
 Vân tay chỉ dùng kiểm soát cửa, không tạo bản ghi chấm công.
 
 RFID RC522 không nằm trong runtime hiện tại; chỉ xem xét lại sau khi hệ thống lõi
 Face + AS608 + camera/TFT ổn định hoàn toàn.
 
-Node-RED:
+Giao diện bản 2.0
 
-- Subscribe MQTT để xem trạng thái realtime.
-- Gọi FastAPI REST để xem lịch sử và CRUD nhân viên.
-- Dashboard không có nút mở cửa.
-- Node-RED không truy cập Google Sheets hoặc Apps Script trực tiếp.
-- Node-RED không tự quyết định nghiệp vụ.
+- Trong thư mục `smart-attendance2.0`, chạy `.\run-smart-attendance.cmd`.
+- FastAPI phục vụ web và REST tại `http://127.0.0.1:8000`.
+- Mở `/attendance-report` để xem lịch sử và `/face-enrollment` để đăng ký.
+- Trang kiểm tra gồm `/camera-preview` và `/face-test`.
+- Mosquitto dùng cổng 1883 để truyền tin giữa ESP32 và FastAPI.
+- Node-RED đã chuyển sang `Backup/node-red-legacy/`. Không cần cổng 1880.
 
-Google Sheets và Apps Script:
+Lưu trữ SQLite
 
-- Google Sheets là kho dữ liệu chính của MVP.
-- Apps Script là cổng lưu trữ duy nhất và cung cấp JSON API cho FastAPI.
-- FastAPI xử lý Face AI và nghiệp vụ; Apps Script kiểm tra lại các bất biến dữ
-  liệu trong vùng `LockService` trước khi ghi.
-- ESP32, Dashboard và Node-RED không gọi Apps Script trực tiếp.
-- API dùng token lưu trong `.env` và Script Properties; không commit token.
-- Không công khai ảnh khuôn mặt bằng `ANYONE_WITH_LINK`.
+- Máy chủ dùng `data/smart-attendance.sqlite3`. Web và ESP32 giữ API cũ.
+- Các thao tác kiểm tra và ghi chạy trong cùng giao dịch `BEGIN IMMEDIATE`.
+- Khi ghi lỗi, hệ thống báo lỗi. Không tự chuyển kho hoặc ghi song song.
+- Thư mục `data/` chứa dữ liệu cá nhân và bản sao lưu, không đưa lên Git.
+- Quản trị viên có thể xóa lượt ra hoặc toàn bộ lượt của một nhân viên trong
+  ngày hôm nay tại `http://127.0.0.1:8000/attendance-report?view=summary`.
+  Máy chủ sao lưu trước khi xóa. Xem `docs/SQLITE.md`.
 
 ==================================================
 5. QUY TẮC NGHIỆP VỤ
@@ -240,7 +238,7 @@ Access:
 - Device/credential/employee không tồn tại hoặc inactive trả `DENIED`.
 - Mọi quyết định được ghi idempotent vào `AccessEvents`.
 - Mất MQTT/backend, response lỗi hoặc timeout luôn giữ cửa khóa.
-- Relay chỉ kích khi `GRANTED`; cấu hình mặc định không có GPIO relay.
+- Chỉ khi có `GRANTED` từ vân tay, SG90 mở về 0° trong 3 giây rồi đóng về 90°.
 
 Một ca cố định:
 
@@ -335,7 +333,7 @@ Có thể thêm endpoint cần thiết nhưng không xây dựng API dư thừa.
 Không đặt logic nghiệp vụ trực tiếp trong route. Route phải gọi service.
 
 ==================================================
-8. GOOGLE SHEETS DATA STORE TỐI THIỂU
+8. CẤU TRÚC BẢNG NGUỒN GOOGLE SHEETS TRƯỚC KHI CHUYỂN SANG SQLITE
 ==================================================
 
 Sử dụng một Google Spreadsheet và các worksheet cố định. `employee_id` tiếp tục
@@ -427,12 +425,15 @@ loại khỏi working tree; lịch sử Git vẫn giữ bản dự phòng.
 9. CẤU TRÚC THƯ MỤC ĐƠN GIẢN
 ==================================================
 
-Target sau migration:
+Các thư mục chính của bản 2.0
 
-smart-attendance/
+smart-attendance2.0/
 │
 ├── PROJECT_CONTEXT.md
 ├── README.md
+├── run-smart-attendance.cmd
+├── data/
+├── Backup/node-red-legacy/
 ├── .gitignore
 ├── .env.example
 │
@@ -448,6 +449,11 @@ smart-attendance/
 │
 ├── backend/
 │   ├── main.py
+│   ├── sqlite_repository.py
+│   ├── sqlite_admin.py
+│   ├── sqlite_reset.py
+│   ├── attendance_admin.py
+│   ├── static/
 │   ├── face_service.py
 │   ├── attendance_service.py
 │   ├── employee_service.py
@@ -484,9 +490,8 @@ Quy tắc migration:
 Chạy trực tiếp trên Windows:
 
 - FastAPI chạy trong Python virtual environment.
-- Apps Script và Google Sheets chạy trên Google Workspace.
-- Mosquitto cài trực tiếp.
-- Node-RED cài trực tiếp.
+- SQLite lưu dữ liệu ngay trên máy chủ.
+- Mosquitto cài trực tiếp và lắng nghe trên cổng 1883.
 - MicroPython upload bằng Thonny hoặc mpremote.
 
 File thật chứa secret:
@@ -498,11 +503,10 @@ Hai file này phải nằm trong `.gitignore`. Apps Script secret nằm trong Sc
 Properties, không nằm trong source `.gs`.
 
 ==================================================
-10. GOOGLE SHEETS
+10. GOOGLE SHEETS (CẤU HÌNH CŨ)
 ==================================================
 
-Google Sheets + Apps Script là persistence chính của MVP theo quyết định của
-nhóm ngày 2026-11-12.
+Google Sheets và Apps Script là kho dữ liệu trước ngày 24/12/2026.
 
 Luồng:
 
@@ -515,7 +519,7 @@ Face enrollment:
 
 3–5 JPEG
 → FastAPI kiểm tra đúng một khuôn mặt mỗi ảnh
-→ SFace tạo embedding
+→ YuNet tìm mặt và ArcFace tạo embedding 512 chiều
 → chuẩn hóa float32 và mã hóa Base64
 → Apps Script ghi `FaceProfiles`
 → cập nhật `Employees.active_face_enrollment_id`.
@@ -549,7 +553,8 @@ duplicate window 30 giây, event idempotency và đang công khai ảnh Drive.
 
 Không viết toàn bộ dự án trong một lần.
 
-Thực hiện lần lượt theo giai đoạn:
+Lịch sử kế hoạch và trạng thái tháng 11/2026. Các bước Google Sheets và
+Node-RED bên dưới thuộc bản cũ. Xem mục 4 để chạy bản 2.0.
 
 Giai đoạn 0: MicroPython camera feasibility.
 Giai đoạn 1: Cập nhật kiến trúc và contract cho Google Sheets + Apps Script.
@@ -582,7 +587,7 @@ skip. Flow đã được hợp nhất vào Node-RED mà không xóa flow cũ; c�
 Apps Script version mới và kiểm thử bảng `AccessEvents` thật trước khi đánh dấu
 Giai đoạn 11 hoàn tất.
 
-Địa chỉ giao diện demo duy nhất là
+Địa chỉ demo cũ của Giai đoạn 11 là
 `http://127.0.0.1:1880/dashboard/smart-attendance`. Form đăng ký khuôn mặt đã
 được tích hợp trực tiếp; `/face-test` chỉ là trang kỹ thuật dự phòng.
 
@@ -636,14 +641,14 @@ Fingerprint attendance:
 - Chống trùng 30 giây.
 - Không mở cửa.
 
-Google Sheets + Apps Script:
+Google Sheets + Apps Script (chỉ khi kiểm thử cấu hình cũ):
 
 - event_id unique.
 - Gửi lại event không tạo dữ liệu trùng.
 - `LockService` ngăn hai request cạnh tranh ghi trùng.
 - Tối đa hai attendance mỗi ngày.
 - API token sai bị từ chối.
-- Embedding round-trip Base64 khôi phục đúng 128 float32 hữu hạn.
+- Giải mã Base64 khôi phục 512 giá trị float32 hữu hạn cho ArcFace, 128 cho SFace cũ.
 - Ảnh Drive không được chia sẻ công khai.
 
 MQTT:
@@ -654,7 +659,7 @@ MQTT:
 - Mosquitto restart có reconnect.
 - Command có ACCEPTED và COMPLETED.
 
-Node-RED:
+Giao diện FastAPI:
 
 - Xem được device status.
 - Xem attendance.
@@ -676,18 +681,14 @@ Hệ thống:
 
 Kịch bản demo cuối cùng:
 
-1. Kiểm tra Apps Script Web App health và quyền truy cập Spreadsheet.
-2. Khởi động Mosquitto.
-3. Khởi động FastAPI.
-4. Khởi động Node-RED.
-5. Khởi động ESP32, hai LED xanh/đỏ đều tắt ở trạng thái sẵn sàng.
-6. Dashboard hiển thị ESP32 online.
-7. Đăng ký 3–5 ảnh cho một nhân viên và thấy embedding trong `FaceProfiles`.
-8. Nhân viên dùng khuôn mặt tạo CHECK_IN.
-9. Thử lại trong 30 giây và bị từ chối duplicate.
-10. Dùng fingerprint tạo CHECK_OUT.
-11. Reboot ESP32 và xác nhận camera/AS608/TFT/hai LED khởi tạo lại an toàn.
-12. Xem dữ liệu nhất quán trong Google Sheets và Dashboard.
+1. Kết nối laptop và ESP32 cùng mạng nội bộ. Chạy `.\run-smart-attendance.cmd`.
+2. Kiểm tra `/api/v1/storage/health` trả về `sqlite` và trạng thái ESP32 là ONLINE.
+3. Mở `http://127.0.0.1:8000/face-enrollment`, chọn nhân viên và đăng ký 3–5 ảnh.
+4. Bấm GPIO39, quét mặt để chấm vào. Xem CHECK_IN trên `/attendance-report`.
+5. Quét lại trong 30 giây để kiểm tra chống trùng.
+6. Dùng vân tay đã đăng ký để mở cửa. Kiểm tra lịch sử ra vào.
+7. Khi đã qua 30 giây kể từ lượt vào, quét mặt để chấm ra và kiểm tra CHECK_OUT.
+8. Khởi động lại ESP32, kiểm tra camera, AS608, TFT và hai LED.
 
 ==================================================
 14. HƯỚNG NÂNG CẤP SAU MVP
@@ -711,10 +712,8 @@ Chỉ ghi vào tài liệu, chưa triển khai:
 15. NHIỆM VỤ HIỆN TẠI
 ==================================================
 
-Tiếp tục Giai đoạn 11 theo thứ tự: deploy Apps Script có `access.list`, import
-flow Node-RED mà không ghi đè flow cũ, xác nhận FastAPI/Mosquitto/ESP32 đang chạy,
-sau đó kiểm thử status, attendance, access history và giao diện dashboard thật.
-Chỉ khi các mục này ổn định mới chuyển Giai đoạn 12.
+Kiểm tra bản 2.0 theo kịch bản ở mục 13. Xác nhận FastAPI, SQLite, Mosquitto
+và ESP32 hoạt động cùng nhau. Các mốc bên dưới chỉ dùng để tra cứu lịch sử.
 
 ==================================================
 16. TIẾN ĐỘ THỰC TẾ ĐẾN 2026-11-21
@@ -734,7 +733,7 @@ Chỉ khi các mục này ổn định mới chuyển Giai đoạn 12.
   PASS.
 - Apps Script Stage 8 đã deploy thành Version 5 ngày 2026-11-19; health/setup và
   `fingerprints.resolve` read-only đã PASS trên deployment thật.
-- Stage 8 đã đóng ngày 2026-11-19: slot 1 bind với Employee 9 (NV01, Trí), AS608
+- Stage 8 đã đóng ngày 2026-11-19: slot 1 bind với nhân viên thử nghiệm, AS608
   trả confidence 196, MQTT response `COMPLETED`, event
   `142b4ff5-7f49-4cd1-83ee-95bfb76804bc` được đọc lại từ Google Sheets với
   `source=fingerprint`, `CHECK_IN`, confidence rỗng. Replay cùng event ID không

@@ -88,6 +88,7 @@ class DeviceMqttClient:
         self._client_factory = client_factory
         self._client = None
         self._connected = False
+        self._connect_lock = asyncio.Lock()
         self._responses = {}
         self._response_order = []
         self._commands = []
@@ -144,6 +145,8 @@ class DeviceMqttClient:
         )
 
     def connect(self):
+        if self._connected:
+            return
         client = self._new_client()
         client.set_callback(self._on_message)
         client.set_last_will(
@@ -152,14 +155,18 @@ class DeviceMqttClient:
             retain=True,
             qos=1,
         )
-        client.connect(clean_session=True)
-        client.subscribe(self.response_topic, qos=1)
-        for command_topic in self.command_topics:
-            client.subscribe(command_topic, qos=1)
         self._client = client
-        self._connected = True
+        try:
+            client.connect(clean_session=True)
+            client.subscribe(self.response_topic, qos=1)
+            for command_topic in self.command_topics:
+                client.subscribe(command_topic, qos=1)
+            self._connected = True
+            self.publish_status("ONLINE")
+        except Exception:
+            self.disconnect()
+            raise
         print("[MQTT] Connected {}:{}".format(self.host, self.port))
-        self.publish_status("ONLINE")
 
     @staticmethod
     def _uptime_ms():
@@ -190,10 +197,19 @@ class DeviceMqttClient:
         return True
 
     async def connect_async(self, timeout_ms=3000):
+        # The polling loop and a finger scan may reconnect at the same time.
+        # A second session with the same client ID would evict the first.
+        await self._connect_lock.acquire()
+        try:
+            if not self._connected:
+                if self._client_factory is None:
+                    await self._probe_broker(timeout_ms)
+                self.connect()
+        finally:
+            self._connect_lock.release()
+
+    async def _probe_broker(self, timeout_ms):
         """Bound broker reachability before entering umqtt's blocking connect."""
-        if self._client_factory is not None:
-            self.connect()
-            return
         writer = None
         try:
             _reader, writer = await _wait_for_ms(
@@ -206,7 +222,6 @@ class DeviceMqttClient:
                 wait_closed = getattr(writer, "wait_closed", None)
                 if wait_closed is not None:
                     await wait_closed()
-        self.connect()
 
     def disconnect(self):
         client = self._client
@@ -216,7 +231,13 @@ class DeviceMqttClient:
             try:
                 client.disconnect()
             except Exception:
-                pass
+                # A failed DISCONNECT write can leave the socket open.
+                sock = getattr(client, "sock", None)
+                if sock is not None:
+                    try:
+                        sock.close()
+                    except OSError:
+                        pass
 
     def _remember_response(self, event_id, payload):
         if event_id not in self._responses:

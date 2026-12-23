@@ -13,15 +13,15 @@ Source đã hoàn thành:
 - `firmware/hardware_config.py`: pin SPI riêng cho TFT trong phạm vi hiện tại.
 - `tests/test_tft_display.py`: contract test trên host.
 
-Trạng thái phần cứng vẫn là `NOT_VALIDATED`. Controller đã được xác nhận, nhưng
-không ghi PASS cho đến khi xác nhận điện áp và chạy đủ smoke/soak trên module
-thật.
+Ngày 24/12/2026 đã thử camera và TFT trên bo thật. Người vận hành xác nhận
+TFT hiện đúng tên trong một lượt nhận diện. Bản này chưa chạy thử liên tục
+trong một ca làm việc. Các kết quả theo giai đoạn ở cuối tài liệu là số liệu cũ.
 
 ## 2. GPIO
 
 | TFT | ESP32-S3-CAM | Ghi chú |
 | --- | ---: | --- |
-| `SCK` | GPIO42 | SPI1 ở 1 MHz theo test thật. |
+| `SCK` | GPIO42 | SPI1 cấu hình 20 MHz. |
 | `MOSI/SDI` | GPIO41 | Dữ liệu TFT. |
 | `MISO/SDO` | Không nối | Driver chỉ ghi; module không cần đường đọc. |
 | `CS` | GPIO21 | CS riêng của TFT, thay chân SCL LCD cũ. |
@@ -37,16 +37,21 @@ nhận datasheet/link bán hàng hoặc mã IC thật. Tín hiệu GPIO ESP32 lu
 
 ## 3. Luồng hiển thị
 
-1. Màn hình chờ yêu cầu nhìn camera hoặc dùng vân tay.
-2. Khi bấm nút quét mặt GPIO39, camera hiển thị liên tiếp ba frame QVGA trên
-   TFT với hướng dẫn `LOOK AT CAMERA`, sau đó chụp một frame VGA để nhận diện.
-3. Native module `jpeg` giải mã VGA/QVGA thành RGB565 big-endian 320x240, đúng
-   tỉ lệ 4:3 và phủ toàn màn landscape.
-4. Với `mp_jpeg` mới, một framebuffer 153.600 byte được tái sử dụng. Firmware
-   camera v0.5.0 trên bo dùng API cũ `decode()` và trả memoryview nội bộ của
-   decoder; cả hai nhánh đều không lưu JPEG vào flash/SD.
-5. JPEG gốc vẫn được gửi FastAPI để nhận diện.
-6. TFT giữ ảnh vừa chụp và phủ tên cùng CHECK_IN/CHECK_OUT hoặc lỗi an toàn.
+1. Nút GPIO39 mở màn hình `FACE IN BOX`. GPIO2 hủy phiên và đưa TFT về trạng thái chờ.
+2. Cảm biến chụp JPEG 640 × 480. Mức chất lượng JPEG của chế độ live là 82,
+   của chế độ chụp qua web là 92. Bo sao chép ảnh và trả bộ đệm cho camera để
+   chụp khung tiếp theo trong khi TFT đang vẽ. Bộ giải mã thu nhỏ ảnh, xoay 90°
+   theo cấu hình hiện tại rồi lấy phần giữa 224 × 168 để hiển thị.
+3. Mỗi khung chỉ cập nhật vùng ảnh. Dòng hướng dẫn và kết nối được vẽ riêng.
+4. Khi đã sẵn sàng gửi, firmware dùng cùng JPEG gốc cho FastAPI. Trong lúc chờ,
+   TFT tiếp tục cập nhật ảnh. Không lưu video hay ghi JPEG lên thẻ.
+5. Nếu chưa nhận được mặt, TFT hiện `NO FACE` hoặc `UNKNOWN FACE` và tiếp tục.
+   Khi một ảnh chưa có kết quả sau 1,5 giây, TFT hiện `WAITING SERVER`. Mỗi
+   lần gửi HTTP chờ tối đa 5 giây. Phiên live mặc định kéo dài tối đa 30 giây.
+   `SCAN TIMEOUT` báo hết giờ tìm khuôn mặt. Khi thấy `SERVER TIMEOUT` và
+   `CHECK WEB`, hãy kiểm tra lịch sử vì máy chủ có thể đã ghi nhận lượt quét.
+6. Nhận diện thành công hiện tên và kết quả. Chấm công trùng hoặc đủ hai lượt
+   trong ngày hiện `ALREADY SCANNED` hoặc `DONE TODAY` khi có thông tin nhân viên.
 
 Nếu decoder/TFT lỗi, firmware ghi log rồi tắt riêng phần hiển thị; attendance vẫn
 tiếp tục. Tên tiếng Việt được chuyển dấu về ASCII vì font nhúng là 5x7.
@@ -63,6 +68,8 @@ FACE_TFT_PREVIEW_FRAMES = 10
 FACE_TFT_PREVIEW_INTERVAL_MS = 0
 ```
 
+`FACE_TFT_PREVIEW_FRAMES` điều chỉnh bài thử xem trước riêng. Khi bấm GPIO39,
+mỗi vòng lấy một khung và có thể gửi ngay khung đầu tiên.
 `TFT_ENABLED` mặc định là `False`. Rotation `1` là landscape 320x240 khi xoay
 module ngược chiều kim đồng hồ để hàng chân header nằm bên phải như ảnh mẫu.
 
@@ -81,18 +88,18 @@ Thực hiện lần lượt và dừng ngay khi một bước lỗi:
 1. Không cấp nguồn: xác nhận VCC, logic và cách cấp backlight của module.
 2. Chỉ TFT: chạy `import main; main.run_tft_smoke_test()`; đủ đỏ/lục/lam/trắng/
    đen và màn hình chờ, không reset hoặc nóng bất thường.
-3. Camera + TFT: QVGA preview đúng chiều/màu, VGA recognition vẫn upload được.
+3. Camera và TFT hiển thị đúng chiều, đúng màu và gửi được JPEG VGA.
    Có thể kiểm tra riêng, không tạo attendance, bằng
    `import main; main.run_tft_camera_preview_test()`.
 4. Face end-to-end: ảnh, tên và action khớp response/Google Sheets.
-5. Fingerprint end-to-end: tên/action khớp MQTT response, không mở cửa.
+5. Khi vân tay được cấp quyền, TFT hiện tên và SG90 mở ở 0° rồi đóng ở 90°
+   sau 3 giây. Từ chối hoặc hết thời gian chờ thì giữ đóng.
 6. Regression toàn bộ test host.
 7. Soak camera + Wi-Fi + TFT tối thiểu 10 phút; không watchdog, brownout,
    `MemoryError`, giảm heap liên tục hoặc lỗi JPEG/SPI.
 
-TFT không làm thay đổi điều kiện đóng Stage 8. Stage 9/RC522 được tạm hoãn ngày
-2026-11-21; GPIO47/48 dùng cho hai LED thường xanh/đỏ và servo không nằm trong
-phạm vi.
+GPIO47 và GPIO48 là SDA và SCL của PCA9685. SG90 cắm thẳng vào CH0 của module,
+LED xanh nối CH1, LED đỏ nối CH2. Chấm công khuôn mặt không kích hoạt SG90.
 
 ## 6. Kết quả phần cứng ngày 2026-11-19
 

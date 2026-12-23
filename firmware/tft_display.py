@@ -337,29 +337,43 @@ class ILI9341Display:
         decoder_factory=None,
         sleep_ms=None,
         rotation=3,
+        camera_rotation_deg=0,
     ):
         if rotation not in (0, 1, 2, 3):
             raise ValueError("TFT rotation must be 0, 1, 2, or 3")
+        if camera_rotation_deg not in (0, 90, 180, 270):
+            raise ValueError("Camera rotation must be 0, 90, 180, or 270")
         self.rotation = rotation
+        self.camera_rotation_deg = camera_rotation_deg
         self.width = 320 if rotation in (1, 3) else 240
         self.height = 240 if rotation in (1, 3) else 320
         # The real controller on this module applies MV opposite to the
         # documented bit: raw MV=0 produces the 320x240 address space.  Keep a
         # single hardware transform and do not transpose pixels a second time.
         self._software_landscape = False
-        if self.width < self.height:
-            # Preserve the camera's 4:3 aspect ratio and keep both dimensions
-            # divisible by eight for the native JPEG scaler.
-            self.preview_width = 224
-            self.preview_height = 168
-            self.preview_x = (self.width - self.preview_width) // 2
-            self.preview_y = 0
+        self._camera_quarter_turn = camera_rotation_deg in (90, 270)
+        # Keep the original 224x168 TFT preview frame regardless of camera
+        # rotation so the display layout stays unchanged.
+        self.preview_width = 224
+        self.preview_height = 168
+        self.preview_x = (self.width - self.preview_width) // 2
+        self.preview_y = 0 if self.width < self.height else 12
+        if self._camera_quarter_turn:
+            # Decode the 4:3 frame rotated to 224x296 (296x224 pre-rotation,
+            # both multiples of 8 valid for VGA and QVGA), then center-slice
+            # vertically to 224x168 without distorting aspect ratio.
+            self._decoder_scale_width = 296
+            self._decoder_scale_height = 224
+            decoded_height = 296
+            crop_top = (decoded_height - self.preview_height) // 2
+            row_bytes = self.preview_width * 2
+            self._crop_offset = crop_top * row_bytes
+            self._crop_end = (crop_top + self.preview_height) * row_bytes
         else:
-            # A 224x168 preview uses about half the landscape panel pixels.
-            self.preview_width = 224
-            self.preview_height = 168
-            self.preview_x = (self.width - self.preview_width) // 2
-            self.preview_y = 12
+            self._decoder_scale_width = self.preview_width
+            self._decoder_scale_height = self.preview_height
+            self._crop_offset = 0
+            self._crop_end = self.preview_width * self.preview_height * 2
         self._sleep_ms = sleep_ms or _sleep_ms
         self._decoder_factory = decoder_factory
         self._decoder = None
@@ -1063,10 +1077,10 @@ class ILI9341Display:
     def _make_decoder(self):
         kwargs = {
             "pixel_format": "RGB565_BE",
-            "rotation": 0,
+            "rotation": self.camera_rotation_deg,
             "block": False,
-            "scale_width": self.preview_width,
-            "scale_height": self.preview_height,
+            "scale_width": self._decoder_scale_width,
+            "scale_height": self._decoder_scale_height,
             "clipper_width": 0,
             "clipper_height": 0,
             "return_bytes": False,
@@ -1099,22 +1113,22 @@ class ILI9341Display:
             self.fill_rect(self.width - 17, self.preview_y + 68, 3, 32, ACCENT_CYAN)
         self._draw_connection_status()
 
-    def show_jpeg(self, jpeg_data, probe=True):
-        """Scale one camera JPEG to the aspect-correct preview region."""
+    def _decode_jpeg(self, jpeg_data):
         if self._decoder is None:
             self._decoder = self._make_decoder()
         info = self._decoder.get_img_info(jpeg_data)
         if not info or len(info) < 2:
             raise TFTDisplayError("JPEG decoder could not read camera dimensions")
 
+        expected_decoded = (
+            self._decoder_scale_width * self._decoder_scale_height * 2
+        )
         decode_into = getattr(self._decoder, "decode_into", None)
         if decode_into is not None:
             # Newer mp_jpeg releases can decode into one reusable Python buffer.
             if self._framebuffer is None:
                 try:
-                    self._framebuffer = bytearray(
-                        self.preview_width * self.preview_height * 2
-                    )
+                    self._framebuffer = bytearray(expected_decoded)
                 except MemoryError as exc:
                     raise TFTDisplayError(
                         "Not enough memory for TFT framebuffer"
@@ -1129,13 +1143,27 @@ class ILI9341Display:
             pixels = self._decoder.decode(jpeg_data)
             if pixels is None:
                 raise TFTDisplayError("JPEG decoder returned no frame")
-            expected = self.preview_width * self.preview_height * 2
-            if len(pixels) != expected:
+            if len(pixels) != expected_decoded:
                 raise TFTDisplayError(
                     "JPEG decoder returned {} bytes, expected {}".format(
-                        len(pixels), expected
+                        len(pixels), expected_decoded
                     )
                 )
+
+        return pixels
+
+    def show_jpeg(self, jpeg_data, probe=True):
+        """Scale one camera JPEG to the aspect-correct preview region."""
+        try:
+            pixels = self._decode_jpeg(jpeg_data)
+        except Exception:
+            # Discard only the failed native decoder. Keep the TFT image and
+            # reusable RGB buffer until the next complete frame is available.
+            self._decoder = None
+            raise
+
+        if self._crop_offset or len(pixels) != self.preview_width * self.preview_height * 2:
+            pixels = memoryview(pixels)[self._crop_offset:self._crop_end]
 
         if probe:
             # Sample the decoded frame before SPI transfer. This is inexpensive
@@ -1213,6 +1241,10 @@ class ILI9341Display:
     def show_camera_overlay(self):
         """Keep the live face visible while guiding the operator."""
         self._show_camera_overlay("FACE IN BOX", accent=ACCENT_CYAN)
+
+    def show_face_waiting_overlay(self, message):
+        """Show the latest recognition feedback without clearing live video."""
+        self._show_camera_overlay(message, accent=ACCENT_AMBER)
 
     def show_recognizing_overlay(self):
         self._show_camera_overlay("RECOGNIZING...", accent=ACCENT_AMBER)

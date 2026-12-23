@@ -1,4 +1,3 @@
-.venv/
+YuNet-ArcFace/
 libfacedetection.train/
 results/
-__pycache__/

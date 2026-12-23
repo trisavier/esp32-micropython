@@ -46,6 +46,7 @@ class WiFiManager:
         self._password = password
         self.timeout_seconds = int(timeout_seconds)
         self._low_latency = False
+        self._connect_lock = asyncio.Lock()
         if wlan is not None:
             self.wlan = wlan
         else:
@@ -86,6 +87,15 @@ class WiFiManager:
 
     async def connect(self):
         """Connect once or fail after the configured finite timeout."""
+        # MQTT and face uploads share the same radio. A second caller must
+        # wait, not toggle the interface while the first is associating.
+        await self._connect_lock.acquire()
+        try:
+            return await self._connect_station()
+        finally:
+            self._connect_lock.release()
+
+    async def _connect_station(self):
         self.wlan.active(True)
         self._apply_power_mode()
         if self.wlan.isconnected():

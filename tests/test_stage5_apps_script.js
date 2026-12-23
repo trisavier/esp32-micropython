@@ -167,6 +167,12 @@ const employee = post(
 assert.strictEqual(employee.success, true);
 
 const checkInEvent = "22222222-2222-4222-8222-222222222222";
+const readCounts = {};
+const readRecords = context.readRecords_;
+context.readRecords_ = (sheet) => {
+  readCounts[sheet] = (readCounts[sheet] || 0) + 1;
+  return readRecords(sheet);
+};
 context.nowDate_ = () => new Date("2026-11-13T01:05:00.000Z");
 const checkIn = post(
   "attendance.process",
@@ -180,6 +186,10 @@ const checkIn = post(
   checkInEvent
 );
 assert.strictEqual(checkIn.success, true);
+assert.strictEqual(readCounts.AttendanceEvents, 1);
+assert.strictEqual(readCounts.Employees, 1);
+assert.strictEqual(readCounts.Devices, 1);
+context.readRecords_ = readRecords;
 assert.strictEqual(checkIn.data.attendance_action, "CHECK_IN");
 assert.strictEqual(checkIn.data.late_minutes, 5);
 assert.strictEqual(checkIn.data.working_minutes, null);

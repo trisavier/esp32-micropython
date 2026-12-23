@@ -93,6 +93,20 @@ class Stage2StorageConfigTests(unittest.TestCase):
         self.assertEqual(manifest["timeZone"], "Asia/Ho_Chi_Minh")
         self.assertEqual(manifest["runtimeVersion"], "V8")
 
+    def test_camera_device_rotation_setting_accepts_quarter_turns_only(self) -> None:
+        for angle in ("0", "90", "180", "270"):
+            environment = dict(VALID_SHEETS_ENV)
+            environment["CAMERA_DEVICE_ROTATION_DEG"] = angle
+            with patch.dict(os.environ, environment, clear=False):
+                settings = Settings.from_environment()
+            self.assertEqual(int(angle), settings.camera_device_rotation_deg)
+
+        invalid_env = dict(VALID_SHEETS_ENV)
+        invalid_env["CAMERA_DEVICE_ROTATION_DEG"] = "45"
+        with patch.dict(os.environ, invalid_env, clear=False):
+            with self.assertRaisesRegex(ValueError, "CAMERA_DEVICE_ROTATION_DEG"):
+                Settings.from_environment()
+
 
 if __name__ == "__main__":
     unittest.main()

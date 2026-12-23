@@ -1,4 +1,8 @@
-# Data Model — Google Sheets Contract
+# Dữ liệu Smart Attendance 2.0
+
+FastAPI dùng [schema SQLite](../backend/sqlite_schema.sql) từ ngày 24/12/2026.
+Xem [hướng dẫn chuyển đổi và sao lưu](SQLITE.md) để đối chiếu tên bảng.
+Các mục bên dưới mô tả hợp đồng của nguồn Google Sheets trước khi chuyển.
 
 ## 1. Nguyên tắc
 
@@ -56,8 +60,8 @@ phải cấp `max(employee_id) + 1` và kiểm tra `employee_code` trùng trong 
 | `enrollment_id` | Có | UUID v4 chung cho batch 3–5 ảnh. |
 | `employee_id` | Có | Phải tham chiếu employee tồn tại và active lúc enrollment. |
 | `profile_index` | Có | Số nguyên 1–5, unique trong enrollment. |
-| `embedding_base64` | Có | 128 float32 little-endian đã chuẩn hóa rồi Base64. |
-| `model_name` | Có | Tên/version SFace tạo vector. |
+| `embedding_base64` | Có | Vector float32 little-endian đã chuẩn hóa rồi Base64; 128 giá trị với SFace cũ hoặc 512 với ArcFace. |
+| `model_name` | Có | Tên/version của bộ nhận diện tạo vector; không trộn vector khác model. |
 | `created_at` | Có | ISO 8601. |
 | `drive_file_id` | Không | Chỉ có khi bật lưu JPEG riêng tư. Không phải URL công khai. |
 

@@ -1,23 +1,27 @@
 # Project structure
 
-Repository được chia theo runtime. Quyết định chuyển persistence từ MySQL sang
-Google Sheets + Apps Script đã được chốt ở Giai đoạn 1. Giai đoạn 2 đã tạo ranh
-giới cấu hình; Giai đoạn 4–6 đã deploy và vượt integration test lưu trữ thật.
-EmployeeService, AttendanceService và FaceService đều dùng Apps Script.
+Chạy `.\run-smart-attendance.cmd` từ thư mục `smart-attendance2.0`. FastAPI
+phục vụ cả giao diện và REST trên cổng 8000. ESP32 và FastAPI trao đổi MQTT
+qua Mosquitto trên cổng 1883. Xem [hướng dẫn vận hành](SQLITE.md).
 
 ## Cấu trúc thực tế hiện tại
 
 | Path | Vai trò | Trạng thái |
 | --- | --- | --- |
-| `firmware/` | MicroPython và tích hợp ngoại vi ESP32. | Camera, AS608 và TFT đã có log thật. RC522 đang tạm hoãn; không dùng servo. `hardware_config.py` là nguồn GPIO duy nhất. |
-| `backend/` | FastAPI, YuNet/SFace, MQTT adapter, business service, camera preview và persistence hiện hành. | Employee/Attendance/Face/Fingerprint dùng `sheets_repository.py`; không có runtime RFID/access. |
-| `backend/models/` | Model YuNet/SFace tải cục bộ. | ONNX bị Git bỏ qua; không chứa ảnh khuôn mặt. |
+| `firmware/` | MicroPython và các ngoại vi ESP32. | PCA9685 điều khiển SG90 ở CH0 và hai LED ở CH1, CH2. Xem `hardware_config.py`. |
+| `backend/` | FastAPI, MQTT, AI và SQLite. | `main.py` phục vụ `/attendance-report`, `/face-enrollment`, `/camera-preview` và `/face-test`. |
+| `backend/models/` | Model YuNet và ArcFace. | Tệp ONNX cần chép riêng khi chuyển máy. |
+| `data/` | SQLite, tệp xác thực quản trị và bản sao lưu. | Dữ liệu riêng trên máy chủ. |
+| `Backup/node-red-legacy/` | Bản lưu giao diện Node-RED trước đây. | Không cần khởi chạy. |
 | `google_apps_script/` | Source Apps Script. | Version 5 đã deploy ngày 2026-11-19; health/setup và fingerprint resolve read-only đã PASS trên deployment thật. |
-| `tests/` | Unit/integration tests. | 96 test PASS, 6 opt-in skip cho phạm vi lõi, hai LED và hai nút vật lý. |
-| `docs/` | Contract kiến trúc, REST, MQTT, Sheets và phần cứng. | Giai đoạn 1 đã đổi target sang Apps Script. |
+| `tests/` | Kiểm thử đơn vị và tích hợp. | Kiểm thử SQLite dùng dữ liệu tạm. |
+| `docs/` | Tài liệu kiến trúc, REST, MQTT, SQLite và phần cứng. | Tài liệu Google Sheets dùng để đối chiếu bản cũ. |
 | `.venv/` | Python environment cục bộ. | Bị Git bỏ qua. |
 
-## Cấu trúc target sau migration
+## Lịch sử cấu trúc bản dùng Google Sheets tháng 11/2026
+
+Sơ đồ và ghi chú phần cứng bên dưới thuộc các giai đoạn trước khi chuyển
+sang SQLite và PCA9685. Dùng bảng ở đầu trang để xác định các tệp hiện hành.
 
 ```text
 smart-attendance/
@@ -79,7 +83,8 @@ hạn kích thước response và không lưu JPEG.
 
 ## Tài liệu thiết kế
 
-- `SYSTEM_ARCHITECTURE.md`: ranh giới FastAPI/Apps Script/Sheets/ESP32.
+- `SYSTEM_ARCHITECTURE.md` mô tả FastAPI, SQLite, Mosquitto và ESP32.
+- `SQLITE.md` hướng dẫn vận hành, sao lưu và đặt lại chấm công hôm nay.
 - `GOOGLE_APPS_SCRIPT_CONTRACT.md`: transport, action, auth, lock và đánh giá
   script nhóm cung cấp.
 - `DATA_MODEL.md`: worksheet/header và bất biến dữ liệu.

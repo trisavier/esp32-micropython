@@ -1,9 +1,10 @@
-"""FastAPI app with Apps Script persistence, Face AI, and operator pages."""
+"""FastAPI app with configurable storage, face recognition and operator pages."""
 
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
 from datetime import date
+import asyncio
 import logging
 from pathlib import Path as FileSystemPath
 from typing import Annotated, Any
@@ -22,13 +23,13 @@ from fastapi import (
     status,
 )
 from fastapi.exceptions import RequestValidationError
-from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import WithJsonSchema
 
 from backend.camera_preview_service import (
     CameraDeviceError,
     CameraDeviceResponse,
+    fetch_camera_snapshot,
     request_camera_device,
 )
 from backend.access_service import (
@@ -41,6 +42,8 @@ from backend.attendance_service import (
     AttendanceValidationError,
     list_attendance,
 )
+from backend.attendance_admin import admin_setup, admin_status, remove_employee, reset_employee_today
+from backend.sqlite_reset import ResetError
 from backend.config import get_settings
 from backend.employee_service import (
     EmployeeServiceError,
@@ -52,18 +55,24 @@ from backend.employee_service import (
 from backend.face_service import (
     MAX_ENROLLMENT_IMAGES,
     MIN_ENROLLMENT_IMAGES,
+    FaceAttendanceConflictError,
     FaceServiceError,
     FaceValidationError,
+    clear_face_profile_cache,
     delete_face_profiles,
     enroll_face,
     recognize_face,
+    remember_display_name,
     warm_face_runtime,
 )
 from backend.fingerprint_service import (
     FingerprintServiceError,
     bind_fingerprint_credential,
+    require_unbound_fingerprint_slot,
 )
 from backend.mqtt_service import get_mqtt_service
+from backend.storage import get_repository
+from backend.sqlite_admin import daily_backup
 from backend.schemas import (
     AccessHistoryFilters,
     AccessList,
@@ -88,47 +97,56 @@ from backend.schemas import (
 
 
 LOGGER = logging.getLogger(__name__)
-FACE_TEST_PAGE = FileSystemPath(__file__).resolve().parent / "static" / "face_test.html"
-CAMERA_PREVIEW_PAGE = (
-    FileSystemPath(__file__).resolve().parent / "static" / "camera_preview.html"
-)
-ATTENDANCE_REPORT_PAGE = (
-    FileSystemPath(__file__).resolve().parents[1]
-    / "nodered"
-    / "templates"
-    / "attendance_report.html"
-)
+STATIC_DIR = FileSystemPath(__file__).resolve().parent / "static"
+FACE_TEST_PAGE = STATIC_DIR / "face_test.html"
+CAMERA_PREVIEW_PAGE = STATIC_DIR / "camera_preview.html"
+ATTENDANCE_REPORT_PAGE = STATIC_DIR / "attendance_report.html"
+FACE_ENROLLMENT_PAGE = STATIC_DIR / "face_enrollment.html"
+OPERATOR_PAGE_HEADERS = {
+    "Cache-Control": "no-store",
+    "Content-Security-Policy": "frame-ancestors 'self'",
+    "X-Content-Type-Options": "nosniff",
+}
 
 BinaryUpload = Annotated[
     UploadFile,
     WithJsonSchema({"type": "string", "format": "binary"}),
 ]
 
+async def _sqlite_backup_loop():
+    while True:
+        try:
+            if await asyncio.to_thread(daily_backup, get_settings().sqlite_path):
+                LOGGER.info("SQLite daily backup verified")
+        except Exception:
+            LOGGER.exception("SQLite backup failed. Check free space and database integrity.")
+        await asyncio.sleep(3600)
+
+
 @asynccontextmanager
 async def app_lifespan(_app: FastAPI):
+    # Fail startup before accepting scans if a configured database is missing.
+    get_repository()
+    LOGGER.info("Storage ready: %s", get_settings().storage_backend)
     mqtt_service = get_mqtt_service()
     mqtt_service.start()
+    tasks = [asyncio.create_task(_refresh_face_runtime_loop())]
+    if get_settings().storage_backend == "sqlite":
+        tasks.append(asyncio.create_task(_sqlite_backup_loop()))
     try:
         yield
     finally:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
         mqtt_service.stop()
 
 
 app = FastAPI(
     title="Smart Attendance API",
     version="0.10.0",
-    description="Face attendance and fingerprint access with ESP32 and Apps Script",
+    description="Face attendance and fingerprint access with ESP32 and local SQLite storage",
     lifespan=app_lifespan,
-)
-app.add_middleware(
-    CORSMiddleware,
-    allow_origin_regex=(
-        r"^http://(?:localhost|127\.0\.0\.1|10(?:\.\d{1,3}){3}|"
-        r"192\.168(?:\.\d{1,3}){2}|172\.(?:1[6-9]|2\d|3[01])"
-        r"(?:\.\d{1,3}){2}):1880$"
-    ),
-    allow_methods=["GET", "POST", "OPTIONS"],
-    allow_headers=["Content-Type"],
 )
 
 
@@ -167,6 +185,13 @@ async def employee_error_handler(
     return _error(exception.code, str(exception), exception.status_code)
 
 
+@app.exception_handler(ResetError)
+async def reset_error_handler(_request: Request, exception: ResetError) -> JSONResponse:
+    response = _error(exception.code, str(exception), exception.status_code)
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
 @app.exception_handler(AttendanceServiceError)
 async def attendance_error_handler(
     _request: Request, exception: AttendanceServiceError
@@ -185,6 +210,20 @@ async def access_error_handler(
 async def face_error_handler(
     _request: Request, exception: FaceServiceError
 ) -> JSONResponse:
+    if isinstance(exception, FaceAttendanceConflictError):
+        return JSONResponse(
+            status_code=exception.status_code,
+            content={
+                "success": False,
+                "data": None,
+                "error": {
+                    "code": exception.code,
+                    "message": str(exception),
+                    "employee": exception.employee,
+                    "confidence": exception.confidence,
+                },
+            },
+        )
     return _error(exception.code, str(exception), exception.status_code)
 
 
@@ -212,6 +251,16 @@ def legacy_health() -> dict[str, str]:
 def health() -> dict[str, Any]:
     """Report FastAPI process health."""
     return _success({"status": "ok", "service": "smart-attendance-api"})
+
+
+@app.get("/api/v1/storage/health")
+def storage_health() -> Any:
+    """Check the configured backend without exposing database paths or employee data."""
+    try:
+        get_repository().health()
+    except (RuntimeError, OSError, ValueError):
+        return _error("STORAGE_UNAVAILABLE", "Storage check failed", 503)
+    return _success({"status": "ok", "storage_backend": get_settings().storage_backend})
 
 
 @app.get("/api/v1/devices/{device_id}/mqtt-status")
@@ -242,6 +291,10 @@ def _publish_device_command(
             "The device has no current ONLINE heartbeat",
             status.HTTP_409_CONFLICT,
         )
+    if command_name == "enroll-fingerprint":
+        if payload is None or "finger_id" not in payload:
+            return _error("VALIDATION_ERROR", "Missing finger_id", 422)
+        require_unbound_fingerprint_slot(device_id, payload["finger_id"])
     try:
         return _success(
             mqtt_service.publish_command(device_id, command_name, payload)
@@ -305,10 +358,23 @@ def camera_preview_page() -> FileResponse:
     return FileResponse(CAMERA_PREVIEW_PAGE, media_type="text/html")
 
 
+@app.get("/", include_in_schema=False, response_class=FileResponse)
 @app.get("/attendance-report", include_in_schema=False, response_class=FileResponse)
 def attendance_report_page() -> FileResponse:
-    """Serve the daily attendance report embedded by the Node-RED dashboard."""
-    return FileResponse(ATTENDANCE_REPORT_PAGE, media_type="text/html")
+    """Serve the dashboard and the daily attendance report on the API origin."""
+    return FileResponse(ATTENDANCE_REPORT_PAGE, media_type="text/html", headers=OPERATOR_PAGE_HEADERS)
+
+
+@app.get("/face-enrollment", include_in_schema=False, response_class=FileResponse)
+def face_enrollment_page() -> FileResponse:
+    """Register employees, face profiles and fingerprint slots."""
+    return FileResponse(FACE_ENROLLMENT_PAGE, media_type="text/html", headers=OPERATOR_PAGE_HEADERS)
+
+
+@app.get("/static/vue.global.prod.js", include_in_schema=False, response_class=FileResponse)
+def enrollment_runtime() -> FileResponse:
+    return FileResponse(STATIC_DIR / "vue.global.prod.js", media_type="text/javascript",
+                        headers={"Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff"})
 
 
 def _camera_device_response(response: CameraDeviceResponse) -> Response:
@@ -320,12 +386,22 @@ def _camera_device_response(response: CameraDeviceResponse) -> Response:
     )
 
 
-def _warm_face_runtime_safely() -> None:
+def _warm_face_runtime_safely(*, refresh_profiles: bool = False) -> None:
     try:
-        result = warm_face_runtime()
-        LOGGER.info("Face runtime warmed with %s active profiles", result["active_profiles"])
+        result = warm_face_runtime(refresh_profiles=refresh_profiles)
+        logging.getLogger("uvicorn.error").info(
+            "Face runtime ready with %s active profiles", result["active_profiles"]
+        )
     except Exception as exception:
         LOGGER.warning("Face runtime warm-up failed: %s", exception)
+
+
+async def _refresh_face_runtime_loop() -> None:
+    """Keep profiles warm before their TTL expires, including GPIO scans."""
+    while True:
+        await asyncio.to_thread(_warm_face_runtime_safely, refresh_profiles=True)
+        ttl = get_settings().face_cache_ttl_seconds
+        await asyncio.sleep(max(1, ttl // 2))
 
 
 @app.get("/api/v1/camera/device-health", response_class=Response)
@@ -341,7 +417,7 @@ def camera_snapshot(
     device_host: str = Query(min_length=7, max_length=15),
 ) -> Response:
     """Proxy one JPEG through RAM without writing it to disk or persistence."""
-    return _camera_device_response(request_camera_device(device_host, "/snapshot"))
+    return _camera_device_response(fetch_camera_snapshot(device_host))
 
 
 @app.post("/api/v1/camera/preview-start", response_class=Response)
@@ -349,7 +425,7 @@ def camera_preview_start(
     background_tasks: BackgroundTasks,
     device_host: str = Query(min_length=7, max_length=15),
 ) -> Response:
-    """Start a bounded low-latency QVGA alignment session."""
+    """Start a bounded low-latency VGA alignment session."""
     response = _camera_device_response(
         request_camera_device(device_host, "/preview/start", method="POST")
     )
@@ -413,13 +489,23 @@ def employees_get(
     return _success(get_employee(employee_id))
 
 
+app.add_api_route("/api/v1/employees/{employee_id}", remove_employee, methods=["DELETE"])
+
+
 @app.patch("/api/v1/employees/{employee_id}", response_model=ApiResponse[Employee])
 def employees_update(
     payload: EmployeeUpdate,
     employee_id: int = Path(gt=0),
 ) -> dict[str, Any]:
     """Update mutable employee fields through the persistence service."""
-    return _success(update_employee(employee_id, payload))
+    try:
+        employee = update_employee(employee_id, payload)
+    finally:
+        # A timed-out request may already have changed the active profile list.
+        if payload.active is not None:
+            clear_face_profile_cache()
+    remember_display_name(employee)
+    return _success(employee)
 
 
 @app.post(
@@ -446,7 +532,7 @@ def faces_enroll(
     employee_id: Annotated[int, Form(gt=0)],
     files: Annotated[list[BinaryUpload], File()],
 ) -> dict[str, Any]:
-    """Create three to five SFace profiles for one active employee."""
+    """Create three to five profiles with the configured face recognizer."""
     if not MIN_ENROLLMENT_IMAGES <= len(files) <= MAX_ENROLLMENT_IMAGES:
         raise FaceValidationError("Enrollment requires between 3 and 5 image files")
     return _success(enroll_face(employee_id, [_read_upload(file) for file in files]))
@@ -487,6 +573,11 @@ def faces_recognize(
 def faces_delete(employee_id: int = Path(gt=0)) -> dict[str, Any]:
     """Idempotently deactivate an employee's face profiles."""
     return _success(delete_face_profiles(employee_id))
+
+
+app.add_api_route("/api/v1/attendance/admin-status", admin_status, methods=["GET"])
+app.add_api_route("/api/v1/attendance/admin-setup", admin_setup, methods=["POST"])
+app.add_api_route("/api/v1/attendance/reset-today", reset_employee_today, methods=["POST"])
 
 
 @app.get("/api/v1/attendance", response_model=ApiResponse[AttendanceList])

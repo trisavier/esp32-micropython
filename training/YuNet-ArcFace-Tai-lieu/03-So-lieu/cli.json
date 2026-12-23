@@ -1,0 +1,27 @@
+{
+  "sha256": "fe9c230cc726d23bb8ce579d59c5bf1dbed8473e328f9370b45d5b839db9dea6",
+  "stills": {
+    "negative_images": 9,
+    "printed_face": true,
+    "false_alarm_counts": {},
+    "positive_images": {
+      "1": {
+        "source": "0--Parade/0_Parade_Parade_0_829.jpg",
+        "detected": 1,
+        "matches": 1
+      },
+      "4": {
+        "source": "0--Parade/0_Parade_Parade_0_960.jpg",
+        "detected": 4,
+        "matches": 4
+      }
+    }
+  },
+  "preview": {
+    "fixture": "Dudek",
+    "frames": 120,
+    "frames_with_overlay": 120,
+    "exit_ok": true,
+    "released": true
+  }
+}

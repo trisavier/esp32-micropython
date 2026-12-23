@@ -150,6 +150,7 @@ class AS608Sensor:
         self.capacity = int(capacity)
         self.template_count = None
         self.templates = []
+        self._awaiting_removal = False
         self.security_level = None
         self.packet_length_code = None
         self.uart = uart if uart is not None else self._create_uart()
@@ -172,32 +173,38 @@ class AS608Sensor:
             timeout_char=20,
         )
 
-    def _flush_input(self):
+    def _flush_input(self, started):
         any_method = getattr(self.uart, "any", None)
         if any_method is None:
             return
-        while any_method():
-            self.uart.read(min(int(any_method()), 64))
+        # Continuous noise or a stuck UART must not hang the shared event loop.
+        while True:
+            waiting = int(any_method() or 0)
+            if not waiting:
+                return
+            if _ticks_diff(_ticks_ms(), started) >= self.timeout_ms:
+                raise AS608TimeoutError("AS608 UART input did not become idle")
+            if not self.uart.read(min(waiting, 64)):
+                raise AS608ProtocolError("AS608 UART input could not be drained")
 
-    def _read_exact(self, length):
+    def _read_exact(self, length, started):
         result = bytearray()
-        started = _ticks_ms()
         while len(result) < length:
             chunk = self.uart.read(length - len(result))
-            if chunk:
-                result.extend(chunk)
-                continue
             if _ticks_diff(_ticks_ms(), started) >= self.timeout_ms:
                 raise AS608TimeoutError(
                     "AS608 response timed out after {} of {} bytes".format(
                         len(result), length
                     )
                 )
-            _sleep_ms(5)
+            if chunk:
+                result.extend(chunk)
+            else:
+                _sleep_ms(5)
         return bytes(result)
 
-    def _read_ack(self):
-        header = self._read_exact(9)
+    def _read_ack(self, started):
+        header = self._read_exact(9, started)
         start_code, address, packet_type, length = struct.unpack(">HIBH", header)
         if start_code != START_CODE:
             raise AS608ProtocolError("AS608 response has an invalid start code")
@@ -207,8 +214,8 @@ class AS608Sensor:
             raise AS608ProtocolError("AS608 response is not an ACK packet")
         if length < 3 or length > 1024:
             raise AS608ProtocolError("AS608 response length is invalid")
-        payload = self._read_exact(length - 2)
-        received_checksum = struct.unpack(">H", self._read_exact(2))[0]
+        payload = self._read_exact(length - 2, started)
+        received_checksum = struct.unpack(">H", self._read_exact(2, started))[0]
         calculated_checksum = (
             packet_type
             + (length >> 8)
@@ -222,12 +229,17 @@ class AS608Sensor:
         return payload
 
     def _command(self, payload):
-        self._flush_input()
         packet = build_command_packet(payload, self.address)
-        written = self.uart.write(packet)
-        if written is not None and written != len(packet):
-            raise AS608ProtocolError("AS608 command packet was only partially written")
-        return self._read_ack()
+        started = _ticks_ms()
+        try:
+            self._flush_input(started)
+            written = self.uart.write(packet)
+            if written is not None and written != len(packet):
+                raise AS608ProtocolError("AS608 command packet was only partially written")
+            return self._read_ack(started)
+        except OSError as exc:
+            # Let the access loop recover without restarting camera and MQTT.
+            raise AS608ProtocolError("AS608 UART I/O failed: {}".format(exc))
 
     @staticmethod
     def _require_ok(reply, operation, allowed=()):
@@ -289,20 +301,22 @@ class AS608Sensor:
     def count_templates(self):
         reply = self._command(bytes((COMMAND_TEMPLATE_COUNT,)))
         self._require_ok(reply, "count templates")
-        if len(reply) < 3:
-            raise AS608ProtocolError("AS608 template count response is incomplete")
+        if len(reply) != 3:
+            raise AS608ProtocolError("AS608 template count has invalid length")
         self.template_count = _u16(reply[1], reply[2])
         return self.template_count
 
     def read_templates(self):
         """Return occupied template locations without reading biometric data."""
+        if not 1 <= self.capacity <= 1000:
+            raise AS608ProtocolError("AS608 template capacity is invalid")
         occupied = []
         page_count = (self.capacity + 255) // 256
         for page in range(page_count):
             reply = self._command(bytes((COMMAND_READ_TEMPLATE_INDEX, page)))
             self._require_ok(reply, "read template index")
-            if len(reply) < 33:
-                raise AS608ProtocolError("AS608 template index response is incomplete")
+            if len(reply) != 33:
+                raise AS608ProtocolError("AS608 template index page has invalid length")
             for byte_index, bitmap in enumerate(reply[1:33]):
                 for bit_index in range(8):
                     location = page * 256 + byte_index * 8 + bit_index
@@ -310,8 +324,23 @@ class AS608Sensor:
                         break
                     if bitmap & (1 << bit_index):
                         occupied.append(location)
+        # Missing pages and apparently empty bitmaps must never authorize
+        # overwriting a template if the module reports a different count.
+        if len(occupied) != self.count_templates():
+            raise AS608ProtocolError("AS608 template index and count disagree")
         self.templates = occupied
         return list(occupied)
+
+    def require_free_slot(self, finger_id):
+        """Check the actual zero-based slot; never silently remap an employee."""
+        finger_id = int(finger_id)
+        if not 0 <= finger_id < self.capacity:
+            raise ValueError(
+                "finger_id must be between 0 and {}".format(self.capacity - 1)
+            )
+        if finger_id in self.read_templates():
+            raise AS608Error("AS608 slot {} already used; select a free slot".format(finger_id))
+        return finger_id
 
     def find_free_slot(self, start=1):
         """Return the first free slot at or above ``start`` without modifying flash."""
@@ -328,7 +357,10 @@ class AS608Sensor:
 
     def get_image(self):
         reply = self._command(bytes((COMMAND_GET_IMAGE,)))
-        return self._require_ok(reply, "capture fingerprint", (STATUS_NO_FINGER,))
+        status = self._require_ok(reply, "capture fingerprint", (STATUS_NO_FINGER,))
+        if status == STATUS_NO_FINGER:
+            self._awaiting_removal = False
+        return status
 
     def image_to_template(self, slot=1):
         if slot not in (1, 2):
@@ -364,11 +396,12 @@ class AS608Sensor:
         }
 
     def scan_once(self):
-        """Return ``None`` for no finger, a match dict, or ``matched=False``."""
-        if self.get_image() == STATUS_NO_FINGER:
+        """Emit a single result per touch, even if a finger stays down for minutes."""
+        if self.get_image() == STATUS_NO_FINGER or self._awaiting_removal:
             return None
         self.image_to_template(1)
         match = self.search()
+        self._awaiting_removal = True
         if match is None:
             return {"matched": False, "finger_id": None, "confidence": None}
         match["matched"] = True
@@ -401,12 +434,10 @@ class AS608Sensor:
         )
 
     def store_model(self, finger_id):
-        """Persist template buffer 1 into one validated sensor slot."""
-        finger_id = int(finger_id)
-        if not 0 <= finger_id < self.capacity:
-            raise ValueError(
-                "finger_id must be between 0 and {}".format(self.capacity - 1)
-            )
+        """Recheck the slot after both samples and before writing to flash."""
+        # The enrollment touch must not double as an access attempt.
+        self._awaiting_removal = True
+        finger_id = self.require_free_slot(finger_id)
         self._require_ok(
             self._command(
                 bytes(
@@ -420,16 +451,16 @@ class AS608Sensor:
             ),
             "store fingerprint template",
         )
-        self.template_count = self.count_templates()
+        # STORE has already succeeded. A follow-up UART failure must not turn
+        # a committed enrollment into a failed command on the dashboard.
+        self.templates.append(finger_id)
+        self.templates.sort()
+        self.template_count = len(self.templates)
         return finger_id
 
     def enroll(self, finger_id, timeout_ms=30000):
         """Enroll two matching samples into one AS608 template location."""
-        finger_id = int(finger_id)
-        if not 0 <= finger_id < self.capacity:
-            raise ValueError(
-                "finger_id must be between 0 and {}".format(self.capacity - 1)
-            )
+        finger_id = self.require_free_slot(finger_id)
         print("[AS608] Place finger for enrollment sample 1")
         self._capture_enrollment_sample(1, timeout_ms)
         print("[AS608] Remove finger")

@@ -1,6 +1,8 @@
 """Stage 6 Face AI contract and Apps Script-backed service tests."""
 
 import base64
+import asyncio
+import json
 import os
 import unittest
 from unittest.mock import Mock, patch
@@ -11,11 +13,15 @@ import numpy as np
 from pydantic import ValidationError
 
 from backend import face_service
+from backend.attendance_service import AttendanceAlreadyCompletedError, DuplicateAttendanceError
 from backend.config import get_settings
+from backend.employee_service import EmployeeStorageUnavailableError
 from backend.face_service import (
+    FaceAttendanceConflictError,
     FaceEmployeeInactiveError,
     FaceModelDataError,
     FaceNotRecognizedError,
+    FaceStorageUnavailableError,
     FaceValidationError,
     NoFaceError,
     clear_face_event_cache,
@@ -29,15 +35,25 @@ from backend.face_service import (
     _decode_image,
     warm_face_runtime,
 )
-from backend.main import FACE_TEST_PAGE, app, face_test_page, faces_recognize
-from backend.schemas import FaceRecognitionMetadata
+from backend.main import (
+    FACE_TEST_PAGE,
+    app,
+    attendance_error_handler,
+    employees_update,
+    face_error_handler,
+    face_test_page,
+    faces_recognize,
+)
+from backend.schemas import EmployeeUpdate, FaceRecognitionMetadata
+from backend.sheets_repository import SheetsRepositoryConnectionError
 
 
 MODEL_TESTS_ENABLED = os.getenv("RUN_FACE_MODEL_TESTS") == "1"
 
 
 def embedding(index: int) -> np.ndarray:
-    result = np.zeros(128, dtype=np.float32)
+    dimension = 512 if get_settings().face_recognizer_kind == "arcface" else 128
+    result = np.zeros(dimension, dtype=np.float32)
     result[index] = 1.0
     return result
 
@@ -124,6 +140,13 @@ class Stage6FaceContractTests(unittest.TestCase):
         self.assertEqual(source.astype("<f4").tobytes(), raw)
         np.testing.assert_array_equal(source, restored)
 
+    def test_arcface_embedding_round_trip_has_512_values(self) -> None:
+        source = np.arange(1, 513, dtype=np.float32)
+        source /= np.linalg.norm(source)
+        encoded = serialize_embedding_base64(source)
+        self.assertEqual(2048, len(base64.b64decode(encoded)))
+        np.testing.assert_array_equal(source, deserialize_embedding_base64(encoded))
+
     def test_embedding_decoder_rejects_wrong_size_and_non_finite_values(self) -> None:
         with self.assertRaises(FaceModelDataError):
             deserialize_embedding_base64(base64.b64encode(b"short").decode("ascii"))
@@ -168,6 +191,33 @@ class Stage6FaceContractTests(unittest.TestCase):
                 "center",
             )
         self.assertTrue(recognize.call_args.kwargs["center_region"])
+
+    def test_rotate_image_supports_quarter_turns_and_rejects_invalid_angles(self) -> None:
+        source = np.array(
+            [
+                [[1, 0, 0], [2, 0, 0], [3, 0, 0]],
+                [[4, 0, 0], [5, 0, 0], [6, 0, 0]],
+            ],
+            dtype=np.uint8,
+        )
+        np.testing.assert_array_equal(source, face_service.rotate_image(source, 0))
+
+        cw90 = face_service.rotate_image(source, 90)
+        self.assertEqual((3, 2, 3), cw90.shape)
+        self.assertEqual(4, int(cw90[0, 0, 0]))
+        self.assertEqual(1, int(cw90[0, 1, 0]))
+
+        rot180 = face_service.rotate_image(source, 180)
+        self.assertEqual((2, 3, 3), rot180.shape)
+        self.assertEqual(6, int(rot180[0, 0, 0]))
+
+        ccw90 = face_service.rotate_image(source, 270)
+        self.assertEqual((3, 2, 3), ccw90.shape)
+        self.assertEqual(3, int(ccw90[0, 0, 0]))
+        self.assertEqual(6, int(ccw90[0, 1, 0]))
+
+        with self.assertRaisesRegex(FaceValidationError, "rotation_deg"):
+            face_service.rotate_image(source, 45)
 
 
 class Stage6FaceAppsScriptServiceTests(unittest.TestCase):
@@ -215,7 +265,7 @@ class Stage6FaceAppsScriptServiceTests(unittest.TestCase):
         self.assertEqual(12, call["employee_id"])
         self.assertEqual([1, 2, 3], [item["profile_index"] for item in call["profiles"]])
         for item in call["profiles"]:
-            self.assertEqual(512, len(base64.b64decode(item["embedding_base64"])))
+            self.assertEqual(embedding(0).size * 4, len(base64.b64decode(item["embedding_base64"])))
 
     def test_failed_extraction_does_not_write_partial_profiles(self) -> None:
         with (
@@ -245,6 +295,34 @@ class Stage6FaceAppsScriptServiceTests(unittest.TestCase):
             self.assertEqual(12, face_service._match_employee(embedding(0))[0])
         self.repository.list_active_face_profiles.assert_called_once()
 
+    def test_lost_write_response_does_not_keep_old_face_active(self) -> None:
+        cases = (
+            ("replace_face_profiles", lambda: enroll_face(12, [b"a", b"b", b"c"]), FaceStorageUnavailableError),
+            ("delete_face_profiles", lambda: delete_face_profiles(12), FaceStorageUnavailableError),
+            ("update_employee", lambda: employees_update(EmployeeUpdate(active=False), 12), EmployeeStorageUnavailableError),
+        )
+        for method, write, expected_error in cases:
+            with (
+                self.subTest(method=method),
+                patch("backend.face_service._repository", return_value=self.repository),
+                patch("backend.employee_service._repository", return_value=self.repository),
+                patch("backend.face_service.extract_face_embedding", return_value=embedding(1)),
+            ):
+                clear_face_profile_cache()
+                self.repository.list_active_face_profiles.return_value = {
+                    "items": [active_profile(12, embedding(0))]
+                }
+                self.assertEqual(12, face_service._match_employee(embedding(0))[0])
+                replacement = [active_profile(12, embedding(1))] if method == "replace_face_profiles" else []
+                self.repository.list_active_face_profiles.return_value = {"items": replacement}
+                getattr(self.repository, method).side_effect = SheetsRepositoryConnectionError("timeout")
+                with self.assertRaises(expected_error):
+                    write()
+                with self.assertRaises(FaceNotRecognizedError):
+                    face_service._match_employee(embedding(0))
+                if replacement:
+                    self.assertEqual(12, face_service._match_employee(embedding(1))[0])
+
     def test_preview_warmup_loads_models_and_active_profiles(self) -> None:
         with (
             patch("backend.face_service.get_face_engine") as engine,
@@ -256,6 +334,72 @@ class Stage6FaceAppsScriptServiceTests(unittest.TestCase):
             self.assertEqual({"active_profiles": 1}, warm_face_runtime())
         engine.assert_called_once_with()
         profiles.assert_called_once_with()
+
+    def test_slow_refresh_does_not_block_match_or_resurrect_deleted_profiles(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Event
+
+        waiting = Event()
+        resume = Event()
+        old = {"items": [active_profile(12, embedding(0))]}
+        replies = iter([old, old, {"items": []}])
+
+        def load(**kwargs):
+            reply = next(replies)
+            if self.repository.list_active_face_profiles.call_count == 2:
+                waiting.set()
+                self.assertTrue(resume.wait(3))
+            return reply
+
+        self.repository.list_active_face_profiles.side_effect = load
+        with (
+            patch("backend.face_service._repository", return_value=self.repository),
+            ThreadPoolExecutor(max_workers=2) as pool,
+        ):
+            self.assertEqual(12, face_service._match_employee(embedding(0))[0])
+            refresh = pool.submit(face_service._active_profiles, force_refresh=True)
+            try:
+                self.assertTrue(waiting.wait(1))
+                match = pool.submit(face_service._match_employee, embedding(0))
+                self.assertEqual(12, match.result(timeout=1)[0])
+                clear_face_profile_cache()
+            finally:
+                resume.set()
+            self.assertEqual((), refresh.result(timeout=1))
+            with self.assertRaises(FaceNotRecognizedError):
+                face_service._match_employee(embedding(0))
+
+    def test_cached_display_name_never_skips_authoritative_attendance_check(self):
+        employee = {"id": 12, "employee_code": "NV12", "full_name": "Demo"}
+        with (
+            patch("backend.face_service.extract_face_embedding", return_value=embedding(0)),
+            patch("backend.face_service._match_employee", return_value=(12, 0.9)),
+            patch("backend.face_service.process_attendance",
+                  side_effect=AttendanceAlreadyCompletedError("Check-out done")) as process,
+            patch("backend.face_service.get_employee", return_value=employee) as lookup,
+            patch("backend.face_service.monotonic", return_value=0.0) as now,
+        ):
+            for seconds in (0.0, 5.0, 121.0):
+                now.return_value = seconds
+                with self.assertRaises(FaceAttendanceConflictError) as conflict:
+                    recognize_face(self.metadata(), b"recognized")
+                self.assertEqual(employee, conflict.exception.employee)
+            self.assertEqual(3, process.call_count)
+            self.assertEqual(2, lookup.call_count)
+
+    def test_periodic_warmup_refreshes_profiles_before_cache_expiry(self) -> None:
+        self.repository.list_active_face_profiles.return_value = {
+            "items": [active_profile(12, embedding(0))],
+            "total": 1,
+        }
+        with (
+            patch("backend.face_service._repository", return_value=self.repository),
+            patch("backend.face_service.get_face_engine"),
+        ):
+            warm_face_runtime(refresh_profiles=True)
+            warm_face_runtime(refresh_profiles=True)
+            self.assertEqual(12, face_service._match_employee(embedding(0))[0])
+        self.assertEqual(2, self.repository.list_active_face_profiles.call_count)
 
     def test_unmatched_embedding_is_not_recognized(self) -> None:
         self.repository.list_active_face_profiles.return_value = {
@@ -312,6 +456,126 @@ class Stage6FaceAppsScriptServiceTests(unittest.TestCase):
             side_effect=AssertionError("AI must not run for process-local replay"),
         ):
             self.assertEqual(attendance, recognize_face(metadata, b"not-a-jpeg"))
+
+    def test_completed_attendance_returns_matched_identity_without_new_event(self) -> None:
+        employee = {"id": 12, "employee_code": "NV012", "full_name": "Sample"}
+        with (
+            patch("backend.face_service.extract_face_embedding", return_value=embedding(0)),
+            patch("backend.face_service._match_employee", return_value=(12, 0.72)),
+            patch(
+                "backend.face_service.process_attendance",
+                side_effect=AttendanceAlreadyCompletedError("Already checked out"),
+            ) as process,
+            patch("backend.face_service.get_employee", return_value=employee),
+        ):
+            with self.assertRaises(FaceAttendanceConflictError) as context:
+                recognize_face(self.metadata(), b"recognized")
+        process.assert_called_once()
+        response = asyncio.run(face_error_handler(None, context.exception))
+        payload = json.loads(response.body)
+        self.assertEqual(409, response.status_code)
+        self.assertEqual("ATTENDANCE_ALREADY_COMPLETED", payload["error"]["code"])
+        self.assertEqual("Sample", payload["error"]["employee"]["full_name"])
+        self.assertIsNone(payload["data"])
+
+    def test_name_lookup_timeout_preserves_confirmed_attendance_conflict(self) -> None:
+        for error_type in (AttendanceAlreadyCompletedError, DuplicateAttendanceError):
+            with (
+                self.subTest(error=error_type.code),
+                patch("backend.face_service.extract_face_embedding", return_value=embedding(0)),
+                patch("backend.face_service._match_employee", return_value=(12, 0.9)),
+                patch("backend.face_service.process_attendance", side_effect=error_type("Recorded")) as process,
+                patch("backend.face_service.get_employee", side_effect=EmployeeStorageUnavailableError("timeout")),
+            ):
+                with self.assertRaises(error_type) as context:
+                    recognize_face(self.metadata(), b"recognized")
+                response = asyncio.run(attendance_error_handler(None, context.exception))
+                self.assertEqual(409, response.status_code)
+                self.assertEqual(error_type.code, json.loads(response.body)["error"]["code"])
+                process.assert_called_once()
+
+    def test_device_rotation_applies_only_to_device_center_region_recognition(self) -> None:
+        settings_90 = Mock(camera_device_rotation_deg=90)
+        attendance = {
+            "event_id": str(uuid4()),
+            "employee": {"id": 12, "employee_code": "NV012", "full_name": "Demo"},
+            "device_id": "esp32-s3-cam-01",
+            "source": "face",
+            "attendance_action": "CHECK_IN",
+            "confidence": 0.9,
+            "event_time": "2026-11-13T08:00:00+07:00",
+            "late_minutes": 0,
+            "early_leave_minutes": 0,
+            "working_minutes": None,
+        }
+        with (
+            patch("backend.face_service.get_settings", return_value=settings_90),
+            patch("backend.face_service.extract_face_embedding", return_value=embedding(0)) as extract,
+            patch("backend.face_service._match_employee", return_value=(12, 0.9)),
+            patch("backend.face_service.process_attendance", return_value=attendance),
+        ):
+            recognize_face(self.metadata(), b"pc-upload", center_region=False)
+            self.assertNotIn("rotation_deg", extract.call_args.kwargs)
+
+            recognize_face(self.metadata(), b"device-jpeg", center_region=True)
+            self.assertTrue(extract.call_args.kwargs["center_region"])
+            self.assertEqual(90, extract.call_args.kwargs["rotation_deg"])
+
+    def test_device_extract_embedding_falls_back_across_quarter_turns_on_no_face(self) -> None:
+        image = np.zeros((48, 64, 3), dtype=np.uint8)
+        ok, encoded = cv2.imencode(".jpg", image)
+        self.assertTrue(ok)
+        raw_jpeg = encoded.tobytes()
+
+        engine = object.__new__(face_service.OpenCVFaceEngine)
+        seen_shapes = []
+
+        def fake_detect(candidate: np.ndarray):
+            seen_shapes.append(candidate.shape[:2])
+            # Only succeed on the 0-deg landscape fallback (center 70% of 48x64 -> 33x44).
+            if candidate.shape[:2] == (33, 44):
+                return embedding(0)
+            return None
+
+        with patch.object(engine, "_detect_and_extract", side_effect=fake_detect):
+            result = engine.extract_embedding(
+                raw_jpeg,
+                center_region=True,
+                rotation_deg=90,
+            )
+
+        np.testing.assert_array_equal(embedding(0), result)
+        # First tries 90 deg -> portrait (44, 33), then falls back to 0 deg -> (33, 44).
+        self.assertEqual([(44, 33), (33, 44)], seen_shapes)
+
+    def test_detect_and_extract_downscales_oversized_images_and_rescales_landmarks(self) -> None:
+        from threading import Lock
+
+        large_image = np.zeros((1280, 960, 3), dtype=np.uint8)
+        engine = object.__new__(face_service.OpenCVFaceEngine)
+        engine._lock = Lock()
+        engine._detector = Mock()
+        engine._recognizer = Mock()
+        # At max_side=640, 960x1280 downscales by 0.5 to 480x640.
+        detected = np.array(
+            [[100.0, 120.0, 200.0, 240.0] + [50.0] * 10 + [0.95]],
+            dtype=np.float32,
+        )
+        engine._detector.detect.return_value = (1, detected)
+        engine._recognizer.alignCrop.return_value = np.zeros((112, 112, 3), dtype=np.uint8)
+        sface_vector = np.zeros(128, dtype=np.float32)
+        sface_vector[0] = 1.0
+        engine._recognizer.feature.return_value = sface_vector
+
+        result = engine._detect_and_extract(large_image)
+
+        engine._detector.setInputSize.assert_called_once_with((480, 640))
+        self.assertEqual((640, 480), engine._detector.detect.call_args.args[0].shape[:2])
+        aligned_img, aligned_face = engine._recognizer.alignCrop.call_args.args
+        self.assertIs(large_image, aligned_img)
+        np.testing.assert_allclose([200.0, 240.0, 400.0, 480.0], aligned_face[:4])
+        self.assertAlmostEqual(0.95, float(aligned_face[14]), places=5)
+        np.testing.assert_array_equal(sface_vector, result)
 
 
 @unittest.skipUnless(MODEL_TESTS_ENABLED, "Face model tests are opt-in")

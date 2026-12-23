@@ -85,7 +85,9 @@ class PCA9685:
             off & 0xFF,
             (off >> 8) & 0x0F,
         ))
-        self.i2c.writeto(self.address, payload)
+        written = self.i2c.writeto(self.address, payload)
+        if written is not None and written != len(payload):
+            raise OSError("PCA9685 incomplete PWM write")
 
     def set_servo_angle(self, channel, angle, min_us=500, max_us=2500):
         angle = max(0, min(180, int(angle)))
@@ -109,8 +111,8 @@ class DoorServo:
         self,
         *,
         channel=DOOR_SERVO_CHANNEL,
-        closed_angle=0,
-        open_angle=90,
+        closed_angle=90,
+        open_angle=0,
         open_ms=3000,
         controller=None,
     ):
@@ -131,13 +133,26 @@ class DoorServo:
         self.controller.set_servo_angle(self.channel, self.open_angle)
 
     def close(self):
-        self.controller.set_servo_angle(self.channel, self.closed_angle)
+        # Repeat only the idempotent close command, including at boot and
+        # in cancellation cleanup. Limit backoff to 60 ms in total.
+        for attempt in range(3):
+            try:
+                self.controller.set_servo_angle(self.channel, self.closed_angle)
+                return
+            except OSError as exc:
+                if attempt == 2:
+                    raise OSError("PCA9685 close failed after 3 attempts: {}".format(exc))
+                delay_ms = 20 * (attempt + 1)
+                if hasattr(time, "sleep_ms"):
+                    time.sleep_ms(delay_ms)
+                else:
+                    time.sleep(delay_ms / 1000)
 
     async def open_once(self, asyncio_module):
         if not self.available:
             return False
-        self.open()
         try:
+            self.open()
             sleep_ms = getattr(asyncio_module, "sleep_ms", None)
             if sleep_ms is not None:
                 await sleep_ms(self.open_ms)

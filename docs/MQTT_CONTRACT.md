@@ -3,7 +3,8 @@
 ## 1. Phạm vi
 
 MQTT vận chuyển trạng thái, sự kiện, lệnh và response giữa một ESP32-S3-CAM và
-FastAPI. Mosquitto không xử lý nghiệp vụ. Payload là JSON UTF-8 và không chứa
+FastAPI qua Mosquitto trên cổng 1883. Trình duyệt dùng HTTP tới FastAPI trên
+cổng 8000. Payload MQTT là JSON UTF-8 và không chứa
 mật khẩu Wi-Fi, broker credential, API key hoặc dữ liệu bí mật.
 
 ## 2. Quy tắc `device_id`
@@ -19,9 +20,8 @@ mật khẩu Wi-Fi, broker credential, API key hoặc dữ liệu bí mật.
 
 | Topic | Publisher → Subscriber | QoS | Retain |
 | --- | --- | ---: | --- |
-| `smart-attendance/{device_id}/status` | ESP32 → FastAPI, Node-RED | 1 | Có |
+| `smart-attendance/{device_id}/status` | ESP32 → FastAPI | 1 | Có |
 | `smart-attendance/{device_id}/events/access` | ESP32 → FastAPI | 1 | Không |
-| `smart-attendance/{device_id}/events/security` | ESP32 → FastAPI, Node-RED | 1 | Không |
 | `smart-attendance/{device_id}/commands/enroll-fingerprint` | FastAPI → ESP32 | 1 | Không |
 | `smart-attendance/{device_id}/commands/capture-face` | FastAPI → ESP32 | 1 | Không |
 | `smart-attendance/{device_id}/responses` | ESP32 ↔ FastAPI | 1 | Không |

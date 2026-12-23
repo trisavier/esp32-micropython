@@ -1,56 +1,36 @@
-# YuNet training and evaluation
+# Tài liệu huấn luyện YuNet và bộ YuNet–ArcFace
 
-Source: [ShiqiYu/libfacedetection.train](https://github.com/ShiqiYu/libfacedetection.train), cloned at commit `dca340aa082c71081a68d17db8e58b33a58a914b` into `libfacedetection.train/`.
+## Vị trí file
 
-This repository trains the **YuNet face detector**. It does not train the SFace identity recognizer used to identify employees in Smart Attendance. The production models in `backend/models/` are left unchanged until a trained detector is evaluated for compatibility and quality.
+- [Báo cáo tổng quan](YuNet-ArcFace-Tai-lieu/Mo-dau.html) và [báo cáo kiểm tra chi tiết](YuNet-ArcFace-Tai-lieu/Bao-cao-YuNet.html) mở trực tiếp bằng trình duyệt.
+- [Biểu đồ](YuNet-ArcFace-Tai-lieu/02-Bieu-do), [CSV và JSON](YuNet-ArcFace-Tai-lieu/03-So-lieu), [checkpoint theo epoch](YuNet-ArcFace-Tai-lieu/04-Checkpoint), [trọng số cuối](YuNet-ArcFace-Tai-lieu/01-Trong-so) và [đối chiếu model tác giả](YuNet-ArcFace-Tai-lieu/05-Doi-chieu).
+- [SHA256SUMS.txt](YuNet-ArcFace-Tai-lieu/SHA256SUMS.txt) lưu mã kiểm tra của 50 tệp trong bộ tài liệu.
+- `YuNet-ArcFace/` là ứng dụng Windows tham khảo, chỉ lưu cục bộ. Máy chủ điểm danh chạy trực tiếp các model ONNX.
 
-## Data and outputs
+## Kết quả chính trong bộ tài liệu
 
-WIDER FACE train and validation images go in `libfacedetection.train/data/widerface/WIDER_train/images` and `WIDER_val/images`. The clone already includes SCRFD `labelv2` annotations. The training and validation archives were downloaded from the [CUHK-CSE WIDER FACE dataset](https://huggingface.co/datasets/CUHK-CSE/wider_face/tree/main/data), and their SHA-256 values matched the published values. There are 12,880 training image files (12,876 labeled records) and 3,226 validation images.
+YuNet_n được huấn luyện đến **epoch 640** trên WIDER FACE. Báo cáo ghi 12.876 ảnh huấn luyện, batch 16, ảnh 640 × 640 và 805 bước mỗi epoch. Bảng `metrics.csv` chứa lịch sử 640 epoch; `AP-9-moc.csv` và `val_metrics.csv` chứa các lần đánh giá. Checkpoint được chọn theo AP trung bình ở epoch 640; loss kiểm định thấp nhất ở epoch 560.
 
-Training artifacts and saved charts go in `results/`. The folders `libfacedetection.train/`, `.venv/`, and `results/` are ignored by Git because they contain downloaded software, data, and large generated files. The limited 640 px experiment, [Vietnamese result report](results/yunet_n_640/REPORT.md), and [detailed Word analysis](results/yunet_n_640/PHAN_TICH_BIEU_DO_YUNET_CHI_TIET.docx) are in `results/yunet_n_640/`. An earlier 320 px trial is retained in `results/yunet_n/` for transparency; it had worse detection results.
+| YuNet trên WIDER FACE validation, 3.226 ảnh, IoU 0,50 | Easy AP | Medium AP | Hard AP | AP trung bình |
+| --- | ---: | ---: | ---: | ---: |
+| Model trong hệ thống, xuất ONNX epoch 640 | 92,01% | 89,11% | 54,71% | **78,61%** |
+| Model tác giả dùng để đối chiếu | 90,03% | 87,00% | 69,95% | **82,33%** |
 
-## Full training from scratch (prepared, not started)
+Model hiện dùng cao hơn ở nhóm Easy và Medium, thấp hơn ở nhóm Hard; AP trung bình thấp hơn **3,72 điểm phần trăm**. Báo cáo chỉ ra mặt rất nhỏ là điểm yếu rõ nhất. Thử trên ba video mẫu ghi nhận 2.330/2.428 khung có hộp khớp mục tiêu, tương đương 95,96% theo tiêu chí của báo cáo. Đây là **chỉ số phát hiện khuôn mặt**, không phải độ chính xác nhận diện nhân viên.
 
-[yunet_n_from_scratch_640.json](yunet_n_from_scratch_640.json) records the complete parameter set. It matches the upstream README's YuNet_n example: 640 epochs, 640 px input, batch 16, 2 workers, CUDA, checkpoint every 80 epochs, and validation every 100 epochs. The optimizer and learning-rate schedule are the defaults in the pinned upstream CLI: SGD, learning rate 0.01, momentum 0.9, weight decay 0.0005, 1,500 warmup iterations, and learning-rate drops at epochs 400 and 544. All WIDER FACE records are used. No released checkpoint is loaded, so model weights start randomly. The upstream CLI does not read JSON directly; the file is a portable parameter record.
+ArcFace `w600k_r50.onnx` trong gói được tài liệu nguồn mô tả là trọng số có sẵn từ InsightFace `buffalo_l`. Bộ số liệu 640 epoch và biểu đồ ở đây **chỉ thuộc YuNet**; không có log huấn luyện lại ArcFace hoặc phép đo F1, tỷ lệ nhận đúng danh tính trên nhân viên thực tế. Ngưỡng ArcFace trên server cần đánh giá riêng bằng ảnh của người đã đăng ký và người lạ.
 
-Run this on the training computer, after installing a CUDA-enabled PyTorch build and placing the complete WIDER FACE dataset under the cloned repository:
+![Đường loss của YuNet](YuNet-ArcFace-Tai-lieu/02-Bieu-do/01-Loss.png)
 
-```powershell
-$source = (Resolve-Path .\training\libfacedetection.train).Path
-$python = (Resolve-Path .\training\.venv\Scripts\python.exe).Path
-subst Y: $source
-Set-Location Y:\
-& $python -m yunet_train.cli.train --variant yunet_n --epochs 640 --batch-size 16 --workers 2 --device cuda --image-size 640 --min-face-size 10 --lr 0.01 --lr-steps 400 544 --lr-gamma 0.1 --warmup-iters 1500 --warmup-ratio 0.001 --momentum 0.9 --weight-decay 0.0005 --checkpoint-interval 80 --eval-interval 100 --img-prefix 'Y:\data\widerface\WIDER_train\images' --val-img-prefix 'Y:\data\widerface\WIDER_val\images' --work-dir work_dirs/yunet_n_from_scratch_640
-```
+![AP theo epoch](YuNet-ArcFace-Tai-lieu/02-Bieu-do/02-AP.png)
 
-The `Y:` mapping avoids Windows path-length errors when OpenCV reads WIDER FACE filenames. Batch 16 is the upstream reference setting, not a measured optimum for every GPU. Test one small batch on the actual training GPU before launching 640 epochs; if it runs out of memory, lower batch size and tune learning rate there. Checkpoints in `work_dirs/yunet_n_from_scratch_640/` are separate from the earlier fine-tuning experiment. This training has not been run on the current computer.
+## Quan hệ với hệ thống điểm danh
 
-## Metrics
+Hai ONNX trong `YuNet-ArcFace-Tai-lieu/01-Trong-so/` có SHA-256 trùng với hai file đang chạy trong `backend/models/`:
 
-The upstream training loop records `loss`, classification, bounding box, objectness and landmark losses, learning rate, elapsed time, and validation loss in CSV and TensorBoard. `evaluate_run.py` additionally produces precision, recall, F1 and AP50 on a labeled validation subset, with IoU threshold 0.5. Its primary F1 score uses confidence threshold 0.5; it also reports the best threshold on the **same** subset as a diagnostic, not an unbiased final result. A conventional classification accuracy is undefined for face detection because the background has no finite count of negative boxes.
+| Model | SHA-256 |
+| --- | --- |
+| `yunet_n_640.onnx` | `fe9c230cc726d23bb8ce579d59c5bf1dbed8473e328f9370b45d5b839db9dea6` |
+| `w600k_r50.onnx` | `4c06341c33c2ca1f86781dab0e829f88ad5b64be9fba56e56bc9ebdefc619e43` |
 
-The PNG charts are `loss.png`, `loss_components.png`, `learning_rate.png`, `precision_recall.png`, `f1_by_threshold.png`, `comparison_full.png`, and `wider_ap_comparison.png`. Numeric outputs are `metrics.csv`, `val_metrics.csv`, `detection_metrics.csv`, and `summary.json`.
-
-## Reproduce
-
-From the project root in PowerShell, after downloading the dataset and installing dependencies in `training/.venv`:
-
-```powershell
-$project = (Resolve-Path .).Path
-$source = Join-Path $project 'training\libfacedetection.train'
-$python = Join-Path $project 'training\.venv\Scripts\python.exe'
-$result = Join-Path $project 'training\results\yunet_n_640'
-subst Y: $source
-Set-Location Y:\
-& $python -m yunet_train.tools.check_widerface --split train --check-images 10
-& $python -m yunet_train.tools.check_widerface --split val --check-images 10
-& $python -m yunet_train.cli.train --variant yunet_n --init-weights weights/yunet_n.pth --epochs 3 --batch-size 2 --workers 0 --device cpu --image-size 640 --limit-samples 300 --eval-interval 1 --eval-limit-samples 200 --sample-seed 42 --warmup-iters 0 --lr 0.00001 --img-prefix 'Y:\data\widerface\WIDER_train\images' --val-img-prefix 'Y:\data\widerface\WIDER_val\images' --work-dir $result
-& $python (Join-Path $project 'training\evaluate_run.py') (Join-Path $result 'best_loss.pth') --variant yunet_n --limit-samples 3226 --sample-seed 43 --image-size 640 --device cpu --img-prefix 'Y:\data\widerface\WIDER_val\images' --wider-ap --work-dir $result --output-dir (Join-Path $result 'evaluation_full')
-```
-
-`Y:` shortens the dataset path because some WIDER FACE filenames exceed the Windows 260-character path limit when read through OpenCV. The evaluation samples are seeded and the full 3,226-image validation run uses all records.
-
-`--init-weights` and `--sample-seed` are small local additions to the cloned upstream train CLI. `yunet_cli.patch` records the changes; after cloning the same upstream commit again, apply it with `git apply ..\yunet_cli.patch`. Initialization loads released YuNet weights but starts a new optimizer and epoch count. For full quality training, use all WIDER FACE images, the upstream 640-epoch schedule, and sufficient GPU resources, then evaluate on the full validation set. The short run above is a limited experiment and should not be presented as a production model.
-
-WIDER FACE's [dataset license](https://huggingface.co/datasets/CUHK-CSE/wider_face) is CC BY-NC-ND 4.0. Check usage rights before using a model trained on this data in a commercial deliverable.
+Backend lấy model theo cấu hình `.env` trong thư mục `backend/models/`. Các checkpoint, CSV và biểu đồ trong `training/` phục vụ việc đánh giá. Kho Git lưu các tệp ONNX và PTH bằng Git LFS. Sau khi clone, chạy `git lfs pull` rồi `git lfs fsck` tại thư mục gốc để tải và kiểm tra các tệp này.

@@ -418,8 +418,7 @@ function requireFaceEmbeddingBase64_(value) {
   }
   var normalized = value.trim();
   if (
-    normalized.length < 600 ||
-    normalized.length > 800 ||
+    (normalized.length !== 684 && normalized.length !== 2732) ||
     normalized.length % 4 !== 0 ||
     !/^[A-Za-z0-9+/]+={0,2}$/.test(normalized)
   ) {
@@ -667,7 +666,7 @@ function processFingerprintAccess_(payload, requestId) {
   };
   appendRecord_("AccessEvents", created);
   SpreadsheetApp.flush();
-  return fingerprintAccessRecordToApi_(created, fingerId);
+  return fingerprintAccessRecordToApi_(created, fingerId, employee);
 }
 
 function findAccessEvent_(eventId) {
@@ -680,11 +679,11 @@ function findAccessEvent_(eventId) {
   return null;
 }
 
-function fingerprintAccessRecordToApi_(record, fingerId) {
+function fingerprintAccessRecordToApi_(record, fingerId, checkedEmployee) {
   var employeeId = record.employee_id === "" || record.employee_id === null
     ? null
     : Number(record.employee_id);
-  var employee = employeeId === null ? null : findEmployeeRecord_(employeeId);
+  var employee = employeeId === null ? null : checkedEmployee || findEmployeeRecord_(employeeId);
   var result = String(record.result).trim().toUpperCase();
   return {
     event_id: String(record.event_id).trim().toLowerCase(),
@@ -704,6 +703,19 @@ function fingerprintAccessRecordToApi_(record, fingerId) {
 }
 
 function listAccessEvents_(payload) {
+  // Keep this index local to one report. Never reuse it for access decisions.
+  var employeesById = null;
+  function reportEmployee(id) {
+    if (employeesById === null) {
+      employeesById = Object.create(null);
+      readRecords_("Employees").forEach(function (employee) {
+        var key = Number(employee.employee_id);
+        if (!employeesById[key]) employeesById[key] = employee;
+      });
+    }
+    return employeesById[id] || null;
+  }
+
   var page = optionalInteger_(payload.page, 1, 1, 100000, "page");
   var pageSize = optionalInteger_(payload.page_size, 20, 1, 100, "page_size");
   var dateFrom = optionalIsoDate_(payload.date_from, "date_from");
@@ -714,7 +726,7 @@ function listAccessEvents_(payload) {
   var employeeId = null;
   if (payload.employee_id !== undefined && payload.employee_id !== null) {
     employeeId = requirePositiveInteger_(payload.employee_id, "employee_id");
-    if (!findEmployeeRecord_(employeeId)) {
+    if (!reportEmployee(employeeId)) {
       throw new AppError("EMPLOYEE_NOT_FOUND", "Employee does not exist");
     }
   }
@@ -754,14 +766,16 @@ function listAccessEvents_(payload) {
     });
   var offset = (page - 1) * pageSize;
   return {
-    items: records.slice(offset, offset + pageSize).map(accessRecordToListApi_),
+    items: records.slice(offset, offset + pageSize).map(function (record) {
+      return accessRecordToListApi_(record, reportEmployee);
+    }),
     page: page,
     page_size: pageSize,
     total: records.length
   };
 }
 
-function accessRecordToListApi_(record) {
+function accessRecordToListApi_(record, reportEmployee) {
   var uid = String(record.uid_normalized || "").trim();
   var fingerMatch = /^FINGERPRINT:(\d+)$/.exec(uid);
   if (!fingerMatch) {
@@ -770,7 +784,7 @@ function accessRecordToListApi_(record) {
   var employeeId = record.employee_id === "" || record.employee_id === null
     ? null
     : Number(record.employee_id);
-  var employee = employeeId === null ? null : findEmployeeRecord_(employeeId);
+  var employee = employeeId === null ? null : reportEmployee(employeeId);
   var accessResult = String(record.result).trim().toUpperCase();
   if (accessResult !== "GRANTED" && accessResult !== "DENIED") {
     throw new AppError("INTERNAL_ERROR", "Stored access result is invalid");
@@ -808,7 +822,9 @@ function processAttendance_(payload) {
   var lock = LockService.getScriptLock();
   lock.waitLock(30000);
   try {
-    var existing = findAttendanceRecord_(eventId);
+    // Replay and daily rules must use the same snapshot under the script lock.
+    var records = readRecords_("AttendanceEvents");
+    var existing = findAttendanceRecord_(eventId, records);
     if (existing) {
       if (
         Number(existing.employee_id) !== employeeId ||
@@ -841,7 +857,6 @@ function processAttendance_(payload) {
     var now = nowDate_();
     var nowMillis = now.getTime();
     var attendanceDate = localDateAt_(now);
-    var records = readRecords_("AttendanceEvents");
     var employeeRecords = records.filter(function (record) {
       return Number(record.employee_id) === employeeId;
     });
@@ -917,7 +932,7 @@ function processAttendance_(payload) {
     };
     appendRecord_("AttendanceEvents", created);
     SpreadsheetApp.flush();
-    return attendanceRecordToProcessApi_(created);
+    return attendanceRecordToProcessApi_(created, employee);
   } finally {
     lock.releaseLock();
   }
@@ -969,8 +984,8 @@ function listAttendance_(payload) {
   };
 }
 
-function findAttendanceRecord_(eventId) {
-  var records = readRecords_("AttendanceEvents");
+function findAttendanceRecord_(eventId, records) {
+  records = records || readRecords_("AttendanceEvents");
   for (var index = 0; index < records.length; index += 1) {
     if (String(records[index].event_id).trim().toLowerCase() === eventId) {
       return records[index];
@@ -979,8 +994,8 @@ function findAttendanceRecord_(eventId) {
   return null;
 }
 
-function attendanceRecordToProcessApi_(record) {
-  var employee = findEmployeeRecord_(Number(record.employee_id));
+function attendanceRecordToProcessApi_(record, checkedEmployee) {
+  var employee = checkedEmployee || findEmployeeRecord_(Number(record.employee_id));
   if (!employee) {
     throw new AppError("INTERNAL_ERROR", "Attendance employee reference is invalid");
   }

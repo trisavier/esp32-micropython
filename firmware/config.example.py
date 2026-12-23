@@ -1,6 +1,6 @@
 WIFI_SSID = "YOUR_WIFI_SSID"
 WIFI_PASSWORD = "YOUR_WIFI_PASSWORD"
-SERVER_URL = "http://xxx.xxx:8000/api/v1/faces/recognize"
+SERVER_URL = "http://YOUR_PC_IP:8000/api/v1/faces/recognize"
 
 DEVICE_ID = "esp32-s3-cam-01"
 WIFI_TIMEOUT_SECONDS = 20
@@ -9,10 +9,10 @@ HTTP_RETRY_COUNT = 2
 
 # Mosquitto must be reachable from the ESP32 on the same LAN.
 # Leave empty to reuse the PC host already present in SERVER_URL.
-MQTT_HOST = "xxx.xxx"
+MQTT_HOST = ""
 MQTT_PORT = 1883
-MQTT_USERNAME = "xxx.xxx"
-MQTT_PASSWORD = "xxx.xxx"
+MQTT_USERNAME = ""
+MQTT_PASSWORD = ""
 MQTT_KEEPALIVE_SECONDS = 30
 FINGERPRINT_RESPONSE_TIMEOUT_SECONDS = 30
 FINGERPRINT_RESULT_DISPLAY_SECONDS = 5
@@ -23,6 +23,9 @@ FINGERPRINT_RESULT_DISPLAY_SECONDS = 5
 TFT_ENABLED = False
 TFT_SHOW_CAMERA_FRAME = True
 TFT_ROTATION = 1
+# Clockwise rotation (0, 90, 180, 270) applied to the camera TFT preview.
+# Keep aligned with CAMERA_DEVICE_ROTATION_DEG in .env.
+CAMERA_ROTATION_DEG = 90
 
 # Keep False during development so a reset cannot create attendance by itself.
 AUTO_RECOGNIZE_ON_BOOT = False
@@ -35,9 +38,13 @@ AUTO_START_FINGERPRINT_ACCESS = False
 FACE_BUTTON_ENABLED = True
 FACE_BUTTON_DEBOUNCE_MS = 50
 FACE_RESULT_DISPLAY_SECONDS = 5
-# Before recognition, show VGA frames downscaled to the 320x240 TFT for clarity.
+# Frame count/spacing for the standalone TFT preview diagnostic only.
 FACE_TFT_PREVIEW_FRAMES = 10
 FACE_TFT_PREVIEW_INTERVAL_MS = 0
+# One GPIO39 press previews repeatedly and retries NO_FACE/NOT_RECOGNIZED.
+# Stop after one successful attendance event or this many seconds.
+FACE_AUTO_SCAN_TIMEOUT_SECONDS = 30
+FACE_AUTO_SCAN_RETRY_DELAY_MS = 300
 
 # GPIO2 reset button clears the local UI and forces camera/preview to cool idle.
 CAMERA_RESET_BUTTON_ENABLED = True
@@ -57,7 +64,9 @@ DOOR_SERVO_CLOSED_ANGLE = 90
 DOOR_SERVO_OPEN_ANGLE = 0
 DOOR_SERVO_OPEN_MS = 3000
 STATUS_LEDS_ENABLED = True
-STATUS_LED_DRIVER = "gpio"
+# Use PCA9685 CH1/CH2 with the assembled board. The servo also forces this
+# setting because SDA/SCL share the two pins used by the old GPIO LED design.
+STATUS_LED_DRIVER = "pca9685"
 
 # Starts a local snapshot server; it never captures until the web page asks.
 AUTO_START_DEVICE_SERVER = True

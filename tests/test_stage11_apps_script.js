@@ -67,7 +67,11 @@ const records = {
   ]
 };
 
-context.readRecords_ = (sheetName) => records[sheetName] || [];
+let employeeReads = 0;
+context.readRecords_ = (sheetName) => {
+  if (sheetName === "Employees") employeeReads += 1;
+  return records[sheetName] || [];
+};
 
 const all = context.routeAction_(
   "access.list",
@@ -87,6 +91,22 @@ const denied = context.routeAction_(
 );
 assert.strictEqual(denied.total, 1);
 assert.strictEqual(denied.items[0].door_action, "KEEP_LOCKED");
+assert.strictEqual(employeeReads, 1);
+
+records.AccessEvents.push({
+  ...records.AccessEvents[0],
+  event_id: "66666666-6666-4666-8666-666666666666"
+});
+records.Employees[0] = { ...records.Employees[0], full_name: "Updated name" };
+employeeReads = 0;
+const filtered = context.listAccessEvents_({ employee_id: 12 });
+assert.strictEqual(filtered.total, 2);
+assert.strictEqual(employeeReads, 1);
+assert.ok(filtered.items.every(item => item.employee.full_name === "Updated name"));
+assert.throws(
+  () => context.listAccessEvents_({ employee_id: 13 }),
+  (error) => error.code === "EMPLOYEE_NOT_FOUND"
+);
 
 assert.throws(
   () => context.routeAction_(

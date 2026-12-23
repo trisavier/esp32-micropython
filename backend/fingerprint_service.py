@@ -3,14 +3,17 @@
 from __future__ import annotations
 
 from datetime import datetime
+import logging
+import time
 from typing import Any, Callable, TypeVar
 
 from backend.schemas import (
     FingerprintAccessEvent,
     FingerprintCredentialBind,
 )
+from backend.storage import get_repository
 from backend.sheets_repository import (
-    SheetsRepository,
+    RepositoryActions,
     SheetsRepositoryConnectionError,
     SheetsRepositoryProtocolError,
     SheetsRepositoryResponseError,
@@ -18,6 +21,7 @@ from backend.sheets_repository import (
 
 
 ResultT = TypeVar("ResultT")
+LOGGER = logging.getLogger(__name__)
 
 
 class FingerprintServiceError(RuntimeError):
@@ -82,13 +86,23 @@ ERROR_TYPES: dict[str, type[FingerprintServiceError]] = {
 }
 
 
-def _repository() -> SheetsRepository:
-    return SheetsRepository()
+def _repository() -> RepositoryActions:
+    return get_repository()
 
 
-def _call_repository(callback: Callable[[SheetsRepository], ResultT]) -> ResultT:
+def _call_repository(
+    callback: Callable[[RepositoryActions], ResultT], *, retry_transient: bool = False
+) -> ResultT:
     try:
-        return callback(_repository())
+        repository = _repository()
+        try:
+            return callback(repository)
+        except (SheetsRepositoryConnectionError, SheetsRepositoryProtocolError) as exc:
+            if not retry_transient:
+                raise
+            LOGGER.warning("Fingerprint storage request failed; retrying once: %s", exc)
+            time.sleep(0.5)
+            return callback(repository)
     except SheetsRepositoryResponseError as exc:
         error_type = ERROR_TYPES.get(exc.code, FingerprintServiceError)
         error = error_type(exc.message)
@@ -100,6 +114,7 @@ def _call_repository(callback: Callable[[SheetsRepository], ResultT]) -> ResultT
         SheetsRepositoryProtocolError,
         ValueError,
     ) as exc:
+        LOGGER.warning("Fingerprint storage request failed: %s", exc)
         raise FingerprintStorageUnavailableError(
             "Fingerprint credential storage is currently unavailable"
         ) from exc
@@ -113,10 +128,10 @@ def _parse_timestamp(value: Any) -> datetime:
             return datetime.fromisoformat(value.replace("Z", "+00:00"))
         except ValueError as exc:
             raise FingerprintServiceError(
-                "Apps Script returned an invalid fingerprint timestamp"
+                "Storage returned an invalid fingerprint timestamp"
             ) from exc
     raise FingerprintServiceError(
-        "Apps Script returned an invalid fingerprint timestamp"
+        "Storage returned an invalid fingerprint timestamp"
     )
 
 
@@ -132,12 +147,12 @@ def _normalize_credential(record: dict[str, Any]) -> dict[str, Any]:
         }
     except (KeyError, TypeError, ValueError) as exc:
         raise FingerprintServiceError(
-            "Apps Script returned an invalid fingerprint credential"
+            "Storage returned an invalid fingerprint credential"
         ) from exc
 
 
 def bind_fingerprint_credential(payload: FingerprintCredentialBind) -> dict[str, Any]:
-    """Persist one device-local AS608 slot mapping under Apps Script locking."""
+    """Persist one device-local AS608 slot mapping under a write lock."""
     record = _call_repository(
         lambda repository: repository.bind_fingerprint_credential(
             employee_id=payload.employee_id,
@@ -163,20 +178,32 @@ def resolve_fingerprint_credential(device_id: str, finger_id: int) -> dict[str, 
         or not credential["active"]
     ):
         raise FingerprintServiceError(
-            "Apps Script returned an inconsistent fingerprint credential"
+            "Storage returned an inconsistent fingerprint credential"
         )
     employee = record.get("employee")
     try:
         employee_id = int(employee["id"])
     except (KeyError, TypeError, ValueError) as exc:
         raise FingerprintServiceError(
-            "Apps Script returned an invalid fingerprint employee mapping"
+            "Storage returned an invalid fingerprint employee mapping"
         ) from exc
     if employee_id != credential["employee_id"]:
         raise FingerprintServiceError(
-            "Apps Script returned an inconsistent fingerprint employee mapping"
+            "Storage returned an inconsistent fingerprint employee mapping"
         )
     return credential
+
+
+def require_unbound_fingerprint_slot(device_id: str, finger_id: int) -> None:
+    """Reject a stale server mapping even if the AS608 was replaced or cleared."""
+    try:
+        resolve_fingerprint_credential(device_id, finger_id)
+    except FingerprintNotRegisteredError:
+        return
+    # Other lookup errors must propagate. A timeout is not a free slot.
+    raise FingerprintSlotConflictError(
+        f"Vị trí vân tay {finger_id} đã được gán. Hãy chọn vị trí trống khác."
+    )
 
 
 def process_fingerprint_access(event: FingerprintAccessEvent) -> dict[str, Any]:
@@ -186,7 +213,8 @@ def process_fingerprint_access(event: FingerprintAccessEvent) -> dict[str, Any]:
             event_id=str(event.event_id),
             device_id=event.device_id,
             finger_id=event.payload.finger_id,
-        )
+        ),
+        retry_transient=True,
     )
     try:
         access_result = str(record["access_result"]).upper()
@@ -215,5 +243,5 @@ def process_fingerprint_access(event: FingerprintAccessEvent) -> dict[str, Any]:
         }
     except (KeyError, TypeError, ValueError) as exc:
         raise FingerprintServiceError(
-            "Apps Script returned an invalid fingerprint access result"
+            "Storage returned an invalid fingerprint access result"
         ) from exc

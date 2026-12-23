@@ -1,0 +1,2469 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Đăng ký khuôn mặt và vân tay | Smart Attendance</title>
+  <style>
+body { margin: 0; background: #f4f6f9; }
+button, input { font: inherit; }
+a { text-decoration: none; }
+[v-cloak] { display: none; }
+:focus-visible { outline: 2px solid #0095ff; outline-offset: 2px; }
+/* Main Shell Variables & Layout (Matched to attendance_report.html) */
+.sa-enroll-app {
+  --sa-canvas: #f4f6f9;
+  --sa-surface: #ffffff;
+  --sa-sidebar-bg: #111827;
+  --sa-ink: #0f172a;
+  --sa-muted: #64748b;
+  --sa-line: #e5e7eb;
+  --sa-accent: #0095ff;
+  --sa-accent-dark: #007ee0;
+  --sa-ok: #10b981;
+  --sa-warn: #f59e0b;
+  --sa-bad: #ef4444;
+  display: flex;
+  height: 100vh;
+  width: 100%;
+  overflow: hidden;
+  background: var(--sa-canvas);
+  color: var(--sa-ink);
+  font-family: "Be Vietnam Pro", "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  box-sizing: border-box;
+}
+
+.sa-enroll-app *,
+.sa-enroll-app *::before,
+.sa-enroll-app *::after {
+  box-sizing: border-box;
+}
+
+/* Sidebar */
+.sa-sidebar {
+  width: 236px;
+  flex-shrink: 0;
+  background: var(--sa-sidebar-bg);
+  color: #cbd5e1;
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid #0b1120;
+  transition: width 0.2s ease, transform 0.2s ease;
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  min-height: 620px;
+  overflow-y: auto;
+  z-index: 40;
+}
+
+.sa-enroll-app.is-collapsed .sa-sidebar {
+  width: 68px;
+}
+
+.sa-sidebar-brand {
+  height: 56px;
+  padding: 0 14px 0 18px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  flex-shrink: 0;
+}
+
+.sa-brand-link {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-decoration: none;
+  color: #ffffff;
+  font-weight: 800;
+  font-size: 16px;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.sa-brand-mark {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  background: linear-gradient(135deg, #0095ff, #0284c7);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #ffffff;
+  box-shadow: 0 4px 12px rgba(0, 149, 255, 0.35);
+  flex-shrink: 0;
+}
+
+.sa-collapse-btn {
+  border: 0;
+  background: transparent;
+  color: #64748b;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, transform 0.2s ease;
+}
+
+.sa-collapse-btn:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: #ffffff;
+}
+
+.sa-enroll-app.is-collapsed .sa-brand-text,
+.sa-enroll-app.is-collapsed .sa-nav-section-title,
+.sa-enroll-app.is-collapsed .sa-nav-label,
+.sa-enroll-app.is-collapsed .sa-sidebar-footer-text {
+  display: none;
+}
+
+.sa-enroll-app.is-collapsed .sa-sidebar-brand {
+  padding: 0 12px;
+  justify-content: center;
+}
+
+.sa-enroll-app.is-collapsed .sa-brand-link {
+  display: none;
+}
+
+.sa-enroll-app.is-collapsed .sa-collapse-btn svg {
+  transform: rotate(180deg);
+}
+
+.sa-sidebar-nav {
+  flex: 1 1 auto;
+  padding: 14px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.sa-nav-section-title {
+  padding: 0 10px 6px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #64748b;
+  text-transform: uppercase;
+}
+
+.sa-nav-section {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.sa-nav-item {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: #cbd5e1;
+  font-weight: 500;
+  font-size: 13px;
+  line-height: 1.25;
+  padding: 9px 11px;
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+  text-align: left;
+  transition: background 0.14s ease, color 0.14s ease;
+  white-space: nowrap;
+}
+
+.sa-nav-item svg {
+  flex-shrink: 0;
+  opacity: 0.85;
+}
+
+.sa-nav-item:hover {
+  background: rgba(255, 255, 255, 0.07);
+  color: #ffffff;
+}
+
+.sa-nav-item.active {
+  background: var(--sa-accent);
+  color: #ffffff;
+  font-weight: 600;
+  box-shadow: 0 4px 14px rgba(0, 149, 255, 0.35);
+}
+
+.sa-nav-item.active svg {
+  opacity: 1;
+}
+
+.sa-enroll-app.is-collapsed .sa-nav-item {
+  justify-content: center;
+  padding: 10px;
+}
+
+.sa-sidebar-footer {
+  padding: 12px 16px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  color: #64748b;
+}
+
+.sa-sidebar-overlay {
+  display: none;
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 23, 42, 0.45);
+  z-index: 35;
+}
+
+/* Main Area & Topbar */
+.sa-main-area {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.sa-topbar {
+  height: 56px;
+  flex-shrink: 0;
+  background: var(--sa-surface);
+  border-bottom: 1px solid var(--sa-line);
+  padding: 0 24px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  z-index: 30;
+}
+
+.sa-topbar-left,
+.sa-topbar-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.sa-mobile-menu-btn {
+  display: inline-flex;
+  border: 1px solid var(--sa-line);
+  background: #ffffff;
+  color: #334155;
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+
+.sa-mobile-menu-btn:hover {
+  background: #f8fafc;
+  border-color: #cbd5e1;
+}
+
+.sa-server-pill,
+.sa-device-topbar-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--sa-line);
+  background: #f8fafc;
+  font-size: 12px;
+  color: #475569;
+  font-weight: 500;
+}
+
+.sa-server-pill strong {
+  font-weight: 600;
+  color: var(--sa-ink);
+}
+
+.sa-device-topbar-pill.is-online {
+  background: #f0fdf4;
+  border-color: #bbf7d0;
+  color: #166534;
+}
+
+.sa-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: #94a3b8;
+  flex-shrink: 0;
+}
+
+.sa-dot.online {
+  background: var(--sa-ok);
+  box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.22);
+}
+
+.sa-dot.offline {
+  background: var(--sa-bad);
+  box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.16);
+}
+
+.sa-ghost-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--sa-line);
+  background: #ffffff;
+  color: #334155;
+  font-weight: 600;
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.sa-ghost-btn:hover:not(:disabled) {
+  background: #f8fafc;
+  border-color: #cbd5e1;
+}
+
+.sa-ghost-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.sa-lang-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--sa-line);
+  background: #ffffff;
+  font-size: 12px;
+  font-weight: 600;
+  color: #334155;
+}
+
+.sa-vn-flag {
+  width: 18px;
+  height: 13px;
+  border-radius: 2px;
+  background: #da251d;
+  color: #ffff00;
+  font-size: 9px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+}
+
+.sa-user-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 10px 3px 4px;
+  border-radius: 999px;
+  border: 1px solid var(--sa-line);
+  background: #ffffff;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--sa-ink);
+}
+
+.sa-user-avatar {
+  width: 26px;
+  height: 26px;
+  border-radius: 999px;
+  background: #0f172a;
+  color: #ffffff;
+  font-size: 10px;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Main Content Shell */
+.sa-enroll-shell {
+  width: 100%;
+  flex: 1 1 auto;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 20px 26px 32px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.sa-enroll-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.sa-enroll-title {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 800;
+  color: var(--sa-ink);
+  letter-spacing: -0.02em;
+}
+
+.sa-enroll-subtitle {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: var(--sa-muted);
+}
+
+.sa-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.sa-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 13px;
+  border-radius: 999px;
+  border: 1px solid #fde68a;
+  background: #fffbeb;
+  color: #b45309;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.sa-status-pill.is-ready {
+  border-color: #a7f3d0;
+  background: #ecfdf5;
+  color: #047857;
+}
+
+.sa-status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: currentColor;
+}
+
+.sa-btn-top-create,
+.sa-btn-primary,
+.sa-btn-emerald {
+  appearance: none;
+  border: 0;
+  border-radius: 8px;
+  padding: 9px 15px;
+  font-weight: 600;
+  font-size: 13px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  cursor: pointer;
+  transition: transform 0.12s ease, box-shadow 0.15s ease, opacity 0.15s ease, background 0.15s ease;
+}
+
+.sa-btn-top-create,
+.sa-btn-primary {
+  background: var(--sa-accent);
+  color: #ffffff;
+  box-shadow: 0 2px 8px rgba(0, 149, 255, 0.28);
+}
+
+.sa-btn-top-create:hover:not(:disabled),
+.sa-btn-primary:hover:not(:disabled) {
+  background: var(--sa-accent-dark);
+}
+
+.sa-btn-emerald {
+  background: #059669;
+  color: #ffffff;
+  box-shadow: 0 2px 8px rgba(5, 150, 105, 0.24);
+}
+
+.sa-btn-emerald:hover:not(:disabled) {
+  background: #047857;
+}
+
+.sa-btn-primary:disabled,
+.sa-btn-emerald:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
+/* KPI Strip */
+.sa-kpi-row {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.sa-kpi-tile {
+  background: var(--sa-surface);
+  border: 1px solid var(--sa-line);
+  border-radius: 12px;
+  padding: 15px 16px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+}
+
+.sa-kpi-icon {
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #ffffff;
+  flex-shrink: 0;
+}
+
+.sa-kpi-icon.is-blue { background: #0095ff; }
+.sa-kpi-icon.is-indigo { background: #3b82f6; }
+.sa-kpi-icon.is-green { background: #10b981; }
+.sa-kpi-icon.is-amber { background: #f59e0b; }
+
+.sa-kpi-lbl {
+  font-size: 12px;
+  color: var(--sa-muted);
+  font-weight: 500;
+}
+
+.sa-kpi-val {
+  margin-top: 2px;
+  font-size: 21px;
+  font-weight: 800;
+  color: var(--sa-ink);
+  line-height: 1.2;
+}
+
+/* Cards & Create Drawer */
+.sa-card {
+  background: var(--sa-surface);
+  border: 1px solid var(--sa-line);
+  border-radius: 12px;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+}
+
+.sa-create-card {
+  padding: 18px 20px;
+}
+
+.sa-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.sa-card-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--sa-ink);
+}
+
+.sa-card-sub {
+  margin: 3px 0 0;
+  font-size: 12.5px;
+  color: var(--sa-muted);
+}
+
+.sa-create-grid {
+  margin-top: 14px;
+  display: grid;
+  grid-template-columns: 1fr 1.5fr auto;
+  gap: 12px;
+  align-items: end;
+}
+
+.sa-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sa-field label {
+  font-size: 12px;
+  font-weight: 600;
+  color: #334155;
+}
+
+.sa-field input,
+.sa-search-wrap input,
+.sa-id-jump input {
+  width: 100%;
+  height: 38px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1px solid #d1d5db;
+  background: #ffffff;
+  color: var(--sa-ink);
+  font-weight: 500;
+  font-size: 13px;
+  line-height: 1.2;
+  outline: none;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.sa-field input:focus,
+.sa-search-wrap input:focus,
+.sa-id-jump input:focus {
+  border-color: var(--sa-accent);
+  box-shadow: 0 0 0 3px rgba(0, 149, 255, 0.14);
+}
+
+/* 2-Column Workspace */
+.sa-workspace-grid {
+  display: grid;
+  grid-template-columns: 350px minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+/* Directory Card */
+.sa-directory-card {
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  position: sticky;
+  top: 0;
+}
+
+.sa-directory-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.sa-count-pill {
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: #eff6ff;
+  color: #0369a1;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.sa-directory-search {
+  display: flex;
+  gap: 8px;
+}
+
+.sa-search-wrap {
+  position: relative;
+  flex: 1 1 auto;
+}
+
+.sa-search-wrap svg {
+  position: absolute;
+  left: 11px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: #94a3b8;
+  pointer-events: none;
+}
+
+.sa-search-wrap input {
+  padding-left: 32px;
+}
+
+.sa-id-jump {
+  width: 82px;
+  display: flex;
+  align-items: center;
+  border: 1px solid #d1d5db;
+  border-radius: 8px;
+  padding-left: 8px;
+  background: #f8fafc;
+}
+
+.sa-id-jump span {
+  font-size: 11px;
+  font-weight: 700;
+  color: #64748b;
+}
+
+.sa-id-jump input {
+  border: 0;
+  background: transparent;
+  height: 36px;
+  padding: 0 6px;
+  box-shadow: none !important;
+}
+
+.sa-employee-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  max-height: 520px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.sa-employee-row {
+  width: 100%;
+  border: 1px solid #e5e7eb;
+  background: #ffffff;
+  border-radius: 10px;
+  padding: 10px 12px;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.14s ease, background 0.14s ease, box-shadow 0.14s ease;
+}
+
+.sa-employee-row:hover {
+  border-color: #93c5fd;
+  background: #f8fafc;
+}
+
+.sa-employee-row.is-selected {
+  border-color: var(--sa-accent);
+  background: #eff8ff;
+  box-shadow: 0 0 0 2px rgba(0, 149, 255, 0.14);
+}
+
+.sa-emp-avatar {
+  width: 36px;
+  height: 36px;
+  border-radius: 9px;
+  background: #dbeafe;
+  color: #0284c7;
+  font-size: 12px;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.sa-employee-row.is-selected .sa-emp-avatar {
+  background: var(--sa-accent);
+  color: #ffffff;
+}
+
+.sa-emp-info {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sa-emp-name {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--sa-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sa-emp-meta {
+  font-size: 11.5px;
+  color: var(--sa-muted);
+}
+
+.sa-emp-check {
+  color: #94a3b8;
+  display: inline-flex;
+  align-items: center;
+}
+
+.sa-employee-row.is-selected .sa-emp-check {
+  color: var(--sa-accent);
+}
+
+.sa-empty-list {
+  padding: 24px 12px;
+  text-align: center;
+  font-size: 12.5px;
+  color: var(--sa-muted);
+}
+
+.sa-directory-foot {
+  padding-top: 8px;
+  border-top: 1px solid #f1f5f9;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--sa-muted);
+}
+
+.sa-link-btn {
+  border: 0;
+  background: transparent;
+  color: var(--sa-accent);
+  font-weight: 600;
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+/* Right Studio Column */
+.sa-studio-col {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.sa-hero-card {
+  padding: 16px 20px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.sa-hero-profile {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.sa-ghost-btn.sa-delete-btn {
+  border-color: #fecaca;
+  color: #b42318;
+  min-height: 35px;
+  white-space: nowrap;
+}
+.sa-delete-btn:hover:not(:disabled) { background: #fef2f2; border-color: #fca5a5; }
+.sa-delete-dialog {
+  width: min(448px, calc(100vw - 32px));
+  max-height: calc(100dvh - 36px);
+  padding: 0;
+  border: 0;
+  border-radius: 16px;
+  color: var(--sa-ink);
+  box-shadow: 0 20px 64px #0f172a38;
+}
+.sa-delete-dialog::backdrop { background: #0f172a75; }
+.sa-delete-dialog form { display: grid; gap: 14px; padding: 22px; font-size: 13px; line-height: 1.55; }
+.sa-delete-dialog h2 { margin: 0; font-size: 19px; }
+.sa-delete-dialog p { margin: 0; color: #475569; }
+.sa-delete-person { padding: 10px 12px; background: #f1f5f9; border-radius: 8px; overflow-wrap: anywhere; }
+.sa-delete-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 4px; }
+.sa-delete-actions button { min-height: 38px; }
+.sa-btn-primary.sa-confirm-delete { background: #b42318; box-shadow: none; }
+.sa-btn-primary.sa-confirm-delete:hover:not(:disabled) { background: #991b1b; }
+
+.sa-hero-avatar {
+  width: 48px;
+  height: 48px;
+  border-radius: 12px;
+  background: linear-gradient(135deg, #0095ff, #0284c7);
+  color: #ffffff;
+  font-size: 16px;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.sa-hero-avatar.is-empty {
+  background: #e2e8f0;
+  color: #64748b;
+}
+
+.sa-hero-kicker {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: var(--sa-accent);
+}
+
+.sa-hero-name {
+  margin: 2px 0;
+  font-size: 17px;
+  font-weight: 800;
+  color: var(--sa-ink);
+}
+
+.sa-hero-meta {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--sa-muted);
+}
+
+.sa-step-pills {
+  flex-basis: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.sa-step-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: 999px;
+  background: #f8fafc;
+  border: 1px solid var(--sa-line);
+  font-size: 12px;
+  font-weight: 600;
+  color: #64748b;
+}
+
+.sa-step-chip.is-done {
+  background: #ecfdf5;
+  border-color: #a7f3d0;
+  color: #047857;
+}
+
+.sa-step-num {
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  background: rgba(100, 116, 139, 0.16);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10.5px;
+  font-weight: 800;
+}
+
+.sa-step-chip.is-done .sa-step-num {
+  background: #10b981;
+  color: #ffffff;
+}
+
+/* Biometric Cards */
+.sa-biometric-card {
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.sa-head-with-icon {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.sa-section-badge {
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #ffffff;
+  flex-shrink: 0;
+}
+
+.sa-section-badge.is-blue { background: #0095ff; }
+.sa-section-badge.is-emerald { background: #10b981; }
+
+.sa-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.sa-hidden-input {
+  display: none;
+}
+
+.sa-dropzone {
+  border: 2px dashed #cbd5e1;
+  border-radius: 12px;
+  background: #f8fafc;
+  padding: 24px 18px;
+  text-align: center;
+  cursor: pointer;
+  transition: border-color 0.16s ease, background 0.16s ease;
+}
+
+.sa-dropzone:hover,
+.sa-dropzone.is-dragging {
+  border-color: var(--sa-accent);
+  background: #eff8ff;
+}
+
+.sa-drop-icon {
+  width: 44px;
+  height: 44px;
+  margin: 0 auto 10px;
+  border-radius: 12px;
+  background: #e0f2fe;
+  color: var(--sa-accent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.sa-drop-title {
+  font-size: 13.5px;
+  color: var(--sa-ink);
+  font-weight: 500;
+}
+
+.sa-drop-title span {
+  color: var(--sa-accent);
+  font-weight: 700;
+}
+
+.sa-drop-hint {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--sa-muted);
+}
+
+.sa-progress-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sa-progress-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+}
+
+.sa-progress-meta .is-warn { color: #b45309; font-weight: 600; }
+.sa-progress-meta .is-ok { color: #047857; font-weight: 600; }
+
+.sa-progress-track {
+  height: 7px;
+  border-radius: 999px;
+  background: #e2e8f0;
+  overflow: hidden;
+}
+
+.sa-progress-fill {
+  height: 100%;
+  background: var(--sa-accent);
+  border-radius: 999px;
+  transition: width 0.2s ease, background 0.2s ease;
+}
+
+.sa-progress-fill.is-valid {
+  background: var(--sa-ok);
+}
+
+/* 5-Slot Photo Preview Strip */
+.sa-slots-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.sa-photo-slot {
+  position: relative;
+  aspect-ratio: 1 / 1;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid var(--sa-line);
+  background: #f8fafc;
+}
+
+.sa-photo-slot.has-photo img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.sa-slot-tag {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.72);
+  color: #ffffff;
+  font-size: 10.5px;
+  font-weight: 700;
+}
+
+.sa-slot-remove {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(239, 68, 68, 0.9);
+  color: #ffffff;
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.sa-slot-name {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 4px 7px;
+  background: linear-gradient(transparent, rgba(15, 23, 42, 0.78));
+  color: #ffffff;
+  font-size: 10.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sa-slot-empty {
+  width: 100%;
+  height: 100%;
+  border: 1.5px dashed #cbd5e1;
+  border-radius: 10px;
+  background: #f8fafc;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  cursor: pointer;
+  color: #64748b;
+  transition: border-color 0.14s ease, color 0.14s ease;
+}
+
+.sa-slot-empty:hover {
+  border-color: var(--sa-accent);
+  color: var(--sa-accent);
+}
+
+.sa-slot-num {
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.sa-slot-req {
+  font-size: 10.5px;
+  color: #94a3b8;
+}
+
+.sa-alert {
+  padding: 11px 14px;
+  border-radius: 9px;
+  font-size: 13px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sa-alert.is-success {
+  background: #ecfdf5;
+  border: 1px solid #a7f3d0;
+  color: #065f46;
+}
+
+.sa-alert.is-error {
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #991b1b;
+}
+
+.sa-guide-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px solid #f1f5f9;
+}
+
+.sa-guide-item {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  color: #475569;
+}
+
+.sa-guide-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--sa-accent);
+  flex-shrink: 0;
+}
+
+.sa-guide-item code {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: #f1f5f9;
+  font-size: 11px;
+}
+
+/* Fingerprint Section */
+.sa-device-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 700;
+  border: 1px solid var(--sa-line);
+  background: #f8fafc;
+  color: #475569;
+}
+
+.sa-device-badge.is-online {
+  background: #ecfdf5;
+  border-color: #a7f3d0;
+  color: #047857;
+}
+
+.sa-device-badge.is-offline {
+  background: #fef2f2;
+  border-color: #fecaca;
+  color: #b91c1c;
+}
+
+.sa-fp-steps {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.sa-fp-step {
+  padding: 9px 12px;
+  border-radius: 9px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: #334155;
+  font-weight: 500;
+}
+
+.sa-fp-num {
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: #e0f2fe;
+  color: #0369a1;
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.sa-fp-grid {
+  display: grid;
+  grid-template-columns: 180px 1fr auto;
+  gap: 12px;
+  align-items: end;
+}
+
+/* Responsive Breakpoints */
+@media (max-width: 1160px) {
+  .sa-kpi-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .sa-workspace-grid {
+    grid-template-columns: 1fr;
+  }
+  .sa-directory-card {
+    position: static;
+  }
+  .sa-slots-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .sa-guide-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 820px) {
+  .sa-sidebar {
+    position: fixed;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    height: 100vh;
+    transform: translateX(-100%);
+  }
+  .sa-enroll-app.is-mobile-open .sa-sidebar {
+    transform: translateX(0);
+  }
+  .sa-enroll-app.is-mobile-open .sa-sidebar-overlay {
+    display: block;
+  }
+  .sa-mobile-menu-btn {
+    display: inline-flex;
+  }
+  .sa-lang-chip,
+  .sa-user-chip,
+  .sa-device-topbar-pill {
+    display: none;
+  }
+  .sa-enroll-shell {
+    padding: 14px;
+  }
+  .sa-create-grid,
+  .sa-fp-grid,
+  .sa-fp-steps {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 540px) {
+  .sa-kpi-row,
+  .sa-slots-grid,
+  .sa-guide-strip {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+.sa-enroll-app, .sa-sidebar, .sa-main-area { height: 100dvh; }
+.sa-enroll-shell > * { flex-shrink: 0; }
+.sa-device-badge, .sa-kpi-val, .sa-alert { overflow-wrap: anywhere; }
+.sa-kpi-tile > div, .sa-field, .sa-workspace-grid > * { min-width: 0; }
+@media (max-width: 1280px) {
+  .sa-user-chip, .sa-lang-chip { display: none; }
+}
+@media (max-width: 1060px) {
+  .sa-device-topbar-pill { display: none; }
+}
+@media (max-width: 540px) {
+  .sa-topbar { padding: 0 14px; }
+  .sa-server-pill { display: none; }
+  .sa-enroll-title { font-size: 20px; }
+  .sa-kpi-tile { padding: 12px; gap: 5px; flex-direction: column; align-items: flex-start; }
+  .sa-kpi-icon { width: 28px; height: 28px; }
+  .sa-kpi-val { font-size: 17px; }
+  .sa-card-actions { flex-wrap: wrap; }
+  .sa-slots-grid, .sa-guide-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+  </style>
+</head>
+<body>
+<noscript>Hãy bật JavaScript để đăng ký nhân viên.</noscript>
+<div id="enrollment" v-cloak>
+  <div class="sa-enroll-app" :class="{ 'is-collapsed': sidebarCollapsed, 'is-mobile-open': mobileMenuOpen }">
+    <div class="sa-sidebar-overlay" @click="mobileMenuOpen = false"></div>
+
+    <!-- Shared Dark Navy Sidebar (#111827) -->
+    <aside class="sa-sidebar" aria-label="Điều hướng chính">
+      <div class="sa-sidebar-brand">
+        <a class="sa-brand-link" href="/attendance-report">
+          <span class="sa-brand-mark" aria-hidden="true">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <polygon points="12 2 2 7 12 12 22 7 12 2"/>
+              <path d="M2 17l10 5 10-5"/>
+              <path d="M2 12l10 5 10-5"/>
+            </svg>
+          </span>
+          <span class="sa-brand-text">SMART ID</span>
+        </a>
+        <button class="sa-collapse-btn" type="button" title="Thu gọn thanh bên" aria-label="Thu gọn thanh bên" @click="sidebarCollapsed = !sidebarCollapsed">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="11 17 6 12 11 7"/>
+            <polyline points="18 17 13 12 18 7"/>
+          </svg>
+        </button>
+      </div>
+
+      <nav class="sa-sidebar-nav">
+        <div class="sa-nav-section">
+          <div class="sa-nav-section-title">CHẤM CÔNG</div>
+          <a class="sa-nav-item" href="/attendance-report">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="3" y="3" width="7" height="7" rx="1"/>
+              <rect x="14" y="3" width="7" height="7" rx="1"/>
+              <rect x="14" y="14" width="7" height="7" rx="1"/>
+              <rect x="3" y="14" width="7" height="7" rx="1"/>
+            </svg>
+            <span class="sa-nav-label">Tổng quan</span>
+          </a>
+        </div>
+
+        <div class="sa-nav-section">
+          <div class="sa-nav-section-title">QUẢN LÝ NHÂN SỰ</div>
+          <button class="sa-nav-item active" aria-current="page" type="button" @click="mobileMenuOpen = false">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/>
+              <circle cx="8.5" cy="7" r="4"/>
+              <line x1="20" y1="8" x2="20" y2="14"/>
+              <line x1="23" y1="11" x2="17" y2="11"/>
+            </svg>
+            <span class="sa-nav-label">Đăng ký nhân viên</span>
+          </button>
+        </div>
+
+        <div class="sa-nav-section">
+          <div class="sa-nav-section-title">BÁO CÁO</div>
+          <a class="sa-nav-item" href="/attendance-report#summary">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="3" y="4" width="18" height="18" rx="2" ry="2"/>
+              <line x1="16" y1="2" x2="16" y2="6"/>
+              <line x1="8" y1="2" x2="8" y2="6"/>
+              <line x1="3" y1="10" x2="21" y2="10"/>
+            </svg>
+            <span class="sa-nav-label">Báo cáo theo ngày</span>
+          </a>
+          <a class="sa-nav-item" href="/attendance-report#workdays">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+              <polyline points="14 2 14 8 20 8"/>
+              <line x1="16" y1="13" x2="8" y2="13"/>
+              <line x1="16" y1="17" x2="8" y2="17"/>
+            </svg>
+            <span class="sa-nav-label">Bảng công</span>
+          </a>
+          <a class="sa-nav-item" href="/attendance-report#events">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="10"/>
+              <polyline points="12 6 12 12 16 14"/>
+            </svg>
+            <span class="sa-nav-label">Báo cáo giờ chấm công</span>
+          </a>
+          <a class="sa-nav-item" href="/attendance-report#access">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 11a4 4 0 0 1 4 4v1"/>
+              <path d="M8 15v-1a4 4 0 0 1 8 0"/>
+              <path d="M5 16v-2a7 7 0 0 1 14 0v2"/>
+              <path d="M12 3a11 11 0 0 1 11 11"/>
+              <path d="M1 14A11 11 0 0 1 12 3"/>
+            </svg>
+            <span class="sa-nav-label">Lịch sử mở cửa vân tay</span>
+          </a>
+        </div>
+
+        <div class="sa-nav-section">
+          <div class="sa-nav-section-title">HỆ THỐNG</div>
+          <a class="sa-nav-item" href="/attendance-report#source">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <ellipse cx="12" cy="5" rx="9" ry="3"/>
+              <path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/>
+              <path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/>
+            </svg>
+            <span class="sa-nav-label">Nguồn dữ liệu</span>
+          </a>
+        </div>
+      </nav>
+
+      <div class="sa-sidebar-footer">
+        <span class="sa-dot" :class="deviceOnline ? 'online' : 'offline'"></span>
+        <span class="sa-sidebar-footer-text">{{ deviceStatusSummary }}</span>
+      </div>
+    </aside>
+
+    <!-- Main Right Area -->
+    <div class="sa-main-area">
+      <!-- White Topbar (56px) -->
+      <header class="sa-topbar">
+        <div class="sa-topbar-left">
+          <button class="sa-mobile-menu-btn" type="button" title="Thu gọn / Mở rộng menu" aria-label="Thu gọn / Mở rộng menu" @click="toggleSidebarMenu">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="3" y1="6" x2="21" y2="6"/>
+              <line x1="3" y1="12" x2="21" y2="12"/>
+              <line x1="3" y1="18" x2="21" y2="18"/>
+            </svg>
+          </button>
+          <div class="sa-server-pill">
+            <span class="sa-dot" :class="backendConnected ? 'online' : 'offline'"></span>
+            <strong>{{ backendConnected ? 'FastAPI · Đã kết nối' : 'FastAPI · Đang kiểm tra…' }}</strong>
+          </div>
+          <div class="sa-device-topbar-pill" :class="deviceOnline ? 'is-online' : 'is-offline'">
+            <span class="sa-dot" :class="deviceOnline ? 'online' : 'offline'"></span>
+            <span>{{ (fingerprintDeviceId || 'esp32-s3-cam-01') }} · {{ deviceOnline ? 'ONLINE' : 'OFFLINE' }}</span>
+          </div>
+        </div>
+
+        <div class="sa-topbar-right">
+          <button class="sa-ghost-btn" type="button" @click="refreshAll" :disabled="refreshing">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="23 4 23 10 17 10"/>
+              <polyline points="1 20 1 14 7 14"/>
+              <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/>
+            </svg>
+            <span>{{ refreshing ? 'Đang tải…' : 'Làm mới' }}</span>
+          </button>
+          <a class="sa-ghost-btn" href="/attendance-report">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <line x1="19" y1="12" x2="5" y2="12"/>
+              <polyline points="12 19 5 12 12 5"/>
+            </svg>
+            <span>Về báo cáo</span>
+          </a>
+          <span class="sa-lang-chip">
+            <span class="sa-vn-flag" aria-hidden="true">★</span>
+            <span>Tiếng Việt</span>
+          </span>
+          <span class="sa-user-chip">
+            <span class="sa-user-avatar">SA</span>
+            <span>Smart Admin</span>
+          </span>
+        </div>
+      </header>
+
+      <!-- Main Workspace Shell -->
+      <main class="sa-enroll-shell">
+        <!-- Title & Action Header -->
+        <div class="sa-enroll-header">
+          <div class="sa-header-main">
+            <h1 class="sa-enroll-title">Đăng ký khuôn mặt và vân tay</h1>
+            <p class="sa-enroll-subtitle">
+              Quản lý hồ sơ nhân sự, thu thập 3–5 ảnh khuôn mặt YuNet + ArcFace và gán vân tay AS608.
+            </p>
+          </div>
+          <div class="sa-header-actions">
+            <div class="sa-status-pill" :class="{ 'is-ready': canSubmit }">
+              <span class="sa-status-dot"></span>
+              <span>{{ canSubmit ? 'Sẵn sàng đăng ký khuôn mặt' : (employeeId ? 'Cần chọn đủ 3–5 ảnh' : 'Chưa chọn nhân viên') }}</span>
+            </div>
+            <button type="button" class="sa-btn-top-create" @click="toggleCreateForm">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <line v-if="!showCreateForm" x1="12" y1="5" x2="12" y2="19"/>
+                <line x1="5" y1="12" x2="19" y2="12"/>
+              </svg>
+              <span>{{ showCreateForm ? 'Đóng form tạo mới' : 'Tạo nhân viên mới' }}</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- 4 ENTI-Style Horizontal KPI Cards -->
+        <section class="sa-kpi-row" aria-label="Tổng quan đăng ký sinh trắc học">
+          <article class="sa-kpi-tile">
+            <span class="sa-kpi-icon is-blue" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/>
+                <circle cx="9" cy="7" r="4"/>
+                <path d="M23 21v-2a4 4 0 0 0-3-3.87"/>
+                <path d="M16 3.13a4 4 0 0 1 0 7.75"/>
+              </svg>
+            </span>
+            <div>
+              <div class="sa-kpi-lbl">Nhân sự hệ thống</div>
+              <div class="sa-kpi-val">{{ employees.length }}</div>
+            </div>
+          </article>
+
+          <article class="sa-kpi-tile">
+            <span class="sa-kpi-icon is-indigo" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/>
+                <circle cx="12" cy="7" r="4"/>
+              </svg>
+            </span>
+            <div>
+              <div class="sa-kpi-lbl">Nhân viên đang chọn</div>
+              <div class="sa-kpi-val">{{ selectedEmployeeInfo ? selectedEmployeeInfo.employee_code : (employeeId ? ('#' + employeeId) : '—') }}</div>
+            </div>
+          </article>
+
+          <article class="sa-kpi-tile">
+            <span class="sa-kpi-icon is-green" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="3" y="3" width="18" height="18" rx="2" ry="2"/>
+                <circle cx="8.5" cy="8.5" r="1.5"/>
+                <polyline points="21 15 16 10 5 21"/>
+              </svg>
+            </span>
+            <div>
+              <div class="sa-kpi-lbl">Ảnh khuôn mặt đã chọn</div>
+              <div class="sa-kpi-val">{{ files.length }} / 5</div>
+            </div>
+          </article>
+
+          <article class="sa-kpi-tile">
+            <span class="sa-kpi-icon" :class="deviceOnline ? 'is-green' : 'is-amber'" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 11a4 4 0 0 1 4 4v1"/>
+                <path d="M8 15v-1a4 4 0 0 1 8 0"/>
+                <path d="M5 16v-2a7 7 0 0 1 14 0v2"/>
+                <path d="M12 3a11 11 0 0 1 11 11"/>
+                <path d="M1 14A11 11 0 0 1 12 3"/>
+              </svg>
+            </span>
+            <div>
+              <div class="sa-kpi-lbl">Thiết bị AS608 / ESP32</div>
+              <div class="sa-kpi-val">{{ deviceOnline ? 'ONLINE' : 'OFFLINE' }}</div>
+            </div>
+          </article>
+        </section>
+
+        <!-- Collapsible Create Employee Card -->
+        <section v-if="showCreateForm" class="sa-card sa-create-card" aria-label="Tạo nhân viên mới">
+          <div class="sa-card-head">
+            <div>
+              <h2 class="sa-card-title">Thêm hồ sơ nhân sự mới</h2>
+              <p class="sa-card-sub">Nhân viên mới sẽ được chọn ngay sau khi tạo để tiếp tục đăng ký khuôn mặt hoặc vân tay.</p>
+            </div>
+            <button type="button" class="sa-ghost-btn" @click="showCreateForm = false">Đóng</button>
+          </div>
+          <div class="sa-create-grid">
+            <div class="sa-field">
+              <label for="sa-new-code">Mã nhân viên</label>
+              <input
+                id="sa-new-code"
+                v-model.trim="newEmployeeCode"
+                type="text"
+                placeholder="VD: NV04"
+                @keyup.enter="createEmployee"
+              />
+            </div>
+            <div class="sa-field">
+              <label for="sa-new-name">Họ và tên</label>
+              <input
+                id="sa-new-name"
+                v-model.trim="newEmployeeName"
+                type="text"
+                placeholder="VD: Nguyễn Văn A"
+                @keyup.enter="createEmployee"
+              />
+            </div>
+            <div class="sa-create-action">
+              <button
+                type="button"
+                class="sa-btn-primary"
+                :disabled="employeeLocked || !canCreateEmployee || loadingEmployees"
+                @click="createEmployee"
+              >
+                {{ creatingEmployee ? 'Đang lưu…' : 'Lưu & Chọn nhân viên' }}
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <!-- 2-Column Master-Detail Workspace -->
+        <div class="sa-workspace-grid">
+          <!-- Left: Employee Directory -->
+          <aside class="sa-card sa-directory-card" aria-label="Danh sách nhân viên">
+            <div class="sa-directory-head">
+              <div>
+                <h2 class="sa-card-title">Danh sách nhân viên</h2>
+                <p class="sa-card-sub">Chọn một nhân sự để thao tác</p>
+              </div>
+              <span class="sa-count-pill">{{ employees.length }} hồ sơ</span>
+            </div>
+
+            <div class="sa-directory-search">
+              <div class="sa-search-wrap">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <circle cx="11" cy="11" r="8"/>
+                  <line x1="21" y1="21" x2="16.65" y2="16.65"/>
+                </svg>
+                <input
+                  v-model.trim="employeeSearch"
+                  type="text"
+                  placeholder="Tìm mã NV, họ tên hoặc ID…"
+                  aria-label="Tìm nhân viên"
+                />
+              </div>
+              <div class="sa-id-jump" title="Nhập nhanh ID nhân viên">
+                <span>ID</span>
+                <input v-model="employeeId" type="number" min="1" placeholder="#" aria-label="ID nhân viên" :disabled="employeeLocked" />
+              </div>
+            </div>
+
+            <div class="sa-employee-list">
+              <button
+                v-for="emp in filteredEmployees"
+                :key="emp.id"
+                type="button"
+                class="sa-employee-row"
+                :class="{ 'is-selected': String(employeeId) === String(emp.id) }"
+                :disabled="employeeLocked"
+                @click="selectEmployee(emp.id)"
+              >
+                <span class="sa-emp-avatar">{{ initialsOf(emp.full_name) }}</span>
+                <span class="sa-emp-info">
+                  <span class="sa-emp-name">{{ emp.full_name }}</span>
+                  <span class="sa-emp-meta">{{ emp.employee_code }} · ID #{{ emp.id }}</span>
+                </span>
+                <span class="sa-emp-check">
+                  <svg v-if="String(employeeId) === String(emp.id)" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+                    <polyline points="20 6 9 17 4 12"/>
+                  </svg>
+                  <svg v-else width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <polyline points="9 18 15 12 9 6"/>
+                  </svg>
+                </span>
+              </button>
+
+              <div v-if="filteredEmployees.length === 0" class="sa-empty-list">
+                <p>Không tìm thấy nhân viên phù hợp.</p>
+                <button type="button" class="sa-ghost-btn" @click="toggleCreateForm">+ Tạo nhân viên mới</button>
+              </div>
+            </div>
+
+            <div class="sa-directory-foot">
+              <span>Hiển thị {{ filteredEmployees.length }}/{{ employees.length }} nhân viên</span>
+              <button type="button" class="sa-link-btn" @click="loadEmployees" :disabled="loadingEmployees || employeeLocked">Tải lại</button>
+            </div>
+          </aside>
+
+          <!-- Right: Biometric Studio -->
+          <section class="sa-studio-col">
+            <div v-if="deleteNotice" class="sa-alert is-success" role="status">{{ deleteNotice }}</div>
+            <!-- Selected Employee Hero Card -->
+            <div class="sa-card sa-hero-card">
+              <div class="sa-hero-profile">
+                <span class="sa-hero-avatar" :class="{ 'is-empty': !selectedEmployeeInfo && !employeeId }">
+                  {{ employeeInitials }}
+                </span>
+                <div>
+                  <div class="sa-hero-kicker">HỒ SƠ ĐANG CHỌN</div>
+                  <h2 class="sa-hero-name">
+                    {{ selectedEmployeeInfo ? selectedEmployeeInfo.full_name : (employeeId ? ('Nhân viên #' + employeeId) : 'Chưa chọn nhân viên') }}
+                  </h2>
+                  <p class="sa-hero-meta">
+                    <template v-if="selectedEmployeeInfo">
+                      Mã NV: <strong>{{ selectedEmployeeInfo.employee_code }}</strong> · Hệ thống ID: <strong>#{{ selectedEmployeeInfo.id }}</strong>
+                    </template>
+                    <template v-else-if="employeeId">
+                      ID #{{ employeeId }} chưa có trong danh sách đang hoạt động. Kiểm tra ID hoặc tải lại danh sách.
+                    </template>
+                    <template v-else>
+                      Chọn một nhân sự từ danh sách bên trái hoặc tạo nhân viên mới.
+                    </template>
+                  </p>
+                </div>
+              </div>
+
+              <button type="button" class="sa-ghost-btn sa-delete-btn" aria-haspopup="dialog"
+                      :disabled="!selectedEmployeeInfo || employeeLocked || loadingEmployees"
+                      @click="openEmployeeDelete">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                     stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/>
+                </svg>
+                Xóa nhân viên
+              </button>
+              <div class="sa-step-pills">
+                <span class="sa-step-chip" :class="{ 'is-done': Boolean(employeeId) }">
+                  <span class="sa-step-num">1</span>
+                  <span>Chọn nhân sự</span>
+                </span>
+                <span class="sa-step-chip" :class="{ 'is-done': filesValid }">
+                  <span class="sa-step-num">2</span>
+                  <span>3–5 ảnh mặt</span>
+                </span>
+                <span class="sa-step-chip" :class="{ 'is-done': canSubmit }">
+                  <span class="sa-step-num">3</span>
+                  <span>Lưu đặc trưng khuôn mặt</span>
+                </span>
+              </div>
+            </div>
+
+            <!-- Card 1: Face Enrollment -->
+            <article class="sa-card sa-biometric-card">
+              <div class="sa-card-head">
+                <div class="sa-head-with-icon">
+                  <span class="sa-section-badge is-blue" aria-hidden="true">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/>
+                      <circle cx="12" cy="13" r="4"/>
+                    </svg>
+                  </span>
+                  <div>
+                    <h2 class="sa-card-title">Bộ ảnh khuôn mặt (YuNet + ArcFace)</h2>
+                    <p class="sa-card-sub">Thu thập từ 3 đến 5 ảnh rõ nét ở các góc nghiêng nhẹ để tạo vector nhận diện chính xác.</p>
+                  </div>
+                </div>
+
+                <div class="sa-card-actions">
+                  <button v-if="files.length > 0" type="button" class="sa-ghost-btn" @click="clearFiles" :disabled="busy">
+                    Xóa {{ files.length }} ảnh
+                  </button>
+                  <button
+                    type="button"
+                    class="sa-btn-primary"
+                    :disabled="!canSubmit || busy"
+                    @click="enroll"
+                  >
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+                    </svg>
+                    <span>{{ busy ? 'Đang trích xuất & lưu…' : 'Đăng ký khuôn mặt' }}</span>
+                  </button>
+                </div>
+              </div>
+
+              <!-- Dropzone -->
+              <input
+                ref="fileInput"
+                class="sa-hidden-input"
+                type="file"
+                accept=".jpg,.jpeg,.png,.webp,.bmp,image/jpeg,image/png,image/webp,image/bmp"
+                multiple
+                @change="onFiles"
+              />
+              <div
+                class="sa-dropzone"
+                :class="{ 'is-dragging': isDragging }"
+                role="button"
+                tabindex="0"
+                @click="triggerFileInput"
+                @keydown.enter.prevent="triggerFileInput"
+                @keydown.space.prevent="triggerFileInput"
+                @dragover.prevent="onDragOver"
+                @dragleave="onDragLeave"
+                @drop.prevent="onDrop"
+              >
+                <div class="sa-drop-icon" aria-hidden="true">
+                  <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                    <polyline points="17 8 12 3 7 8"/>
+                    <line x1="12" y1="3" x2="12" y2="15"/>
+                  </svg>
+                </div>
+                <div class="sa-drop-title">
+                  <span>Nhấn để chọn ảnh</span> hoặc kéo thả tệp JPG, PNG, WEBP, BMP vào đây
+                </div>
+                <div class="sa-drop-hint">Chọn từng ảnh hoặc nhiều ảnh cùng lúc · Từ 3 đến 5 ảnh</div>
+              </div>
+
+              <!-- Progress Strip -->
+              <div class="sa-progress-wrap">
+                <div class="sa-progress-meta">
+                  <span :class="filesValid ? 'is-ok' : 'is-warn'">
+                    <template v-if="files.length < 3">Cần thêm {{ 3 - files.length }} ảnh nữa để đủ điều kiện (tối thiểu 3 ảnh)</template>
+                    <template v-else>Đã chọn {{ files.length }}/5 ảnh — Đủ điều kiện trích xuất đặc trưng khuôn mặt</template>
+                  </span>
+                  <strong>{{ progressPercent }}%</strong>
+                </div>
+                <div class="sa-progress-track">
+                  <div class="sa-progress-fill" :class="{ 'is-valid': filesValid }" :style="{ width: progressPercent + '%' }"></div>
+                </div>
+              </div>
+
+              <!-- 5-Slot Photo Preview Strip -->
+              <div class="sa-slots-grid">
+                <div v-for="slotIndex in 5" :key="slotIndex" class="sa-photo-slot" :class="{ 'has-photo': Boolean(previewUrls[slotIndex - 1]) }">
+                  <template v-if="previewUrls[slotIndex - 1]">
+                    <img :src="previewUrls[slotIndex - 1]" :alt="'Ảnh khuôn mặt #' + slotIndex" />
+                    <span class="sa-slot-tag">#{{ slotIndex }}</span>
+                    <button type="button" class="sa-slot-remove" :title="'Xóa ảnh #' + slotIndex" @click.stop="removeFile(slotIndex - 1)" :disabled="busy">×</button>
+                    <div class="sa-slot-name">{{ files[slotIndex - 1] ? files[slotIndex - 1].name : ('Ảnh #' + slotIndex) }}</div>
+                  </template>
+                  <button v-else type="button" class="sa-slot-empty" @click="triggerFileInput">
+                    <span class="sa-slot-num">+ Ảnh {{ slotIndex }}</span>
+                    <span class="sa-slot-req">{{ slotIndex <= 3 ? 'Bắt buộc' : 'Khuyến nghị' }}</span>
+                  </button>
+                </div>
+              </div>
+
+              <!-- Feedback Alert -->
+              <div v-if="message" class="sa-alert" :class="ok ? 'is-success' : 'is-error'" role="status">
+                <strong>{{ ok ? 'Thành công:' : 'Lưu ý:' }}</strong>
+                <span>{{ message }}</span>
+              </div>
+
+              <!-- Photo Guidelines -->
+              <div class="sa-guide-strip">
+                <div class="sa-guide-item">
+                  <span class="sa-guide-dot"></span>
+                  <span>Chọn 3–5 ảnh <code>JPG</code> / <code>PNG</code> / <code>WEBP</code> / <code>BMP</code></span>
+                </div>
+                <div class="sa-guide-item">
+                  <span class="sa-guide-dot"></span>
+                  <span>Ánh sáng đều, không ngược sáng mạnh</span>
+                </div>
+                <div class="sa-guide-item">
+                  <span class="sa-guide-dot"></span>
+                  <span>Không đeo kính râm, khẩu trang</span>
+                </div>
+                <div class="sa-guide-item">
+                  <span class="sa-guide-dot"></span>
+                  <span>Hệ thống tự lọc ảnh mờ, thiếu mặt</span>
+                </div>
+              </div>
+            </article>
+
+            <!-- Card 2: AS608 Fingerprint Enrollment -->
+            <article class="sa-card sa-biometric-card">
+              <div class="sa-card-head">
+                <div class="sa-head-with-icon">
+                  <span class="sa-section-badge is-emerald" aria-hidden="true">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M12 11a4 4 0 0 1 4 4v1"/>
+                      <path d="M8 15v-1a4 4 0 0 1 8 0"/>
+                      <path d="M5 16v-2a7 7 0 0 1 14 0v2"/>
+                      <path d="M12 3a11 11 0 0 1 11 11"/>
+                      <path d="M1 14A11 11 0 0 1 12 3"/>
+                    </svg>
+                  </span>
+                  <div>
+                    <h2 class="sa-card-title">Đăng ký và gán vân tay AS608</h2>
+                    <p class="sa-card-sub">Gửi lệnh trực tiếp qua MQTT xuống ESP32-S3 để ghi mẫu vân tay vào bộ nhớ cảm biến AS608.</p>
+                  </div>
+                </div>
+                <span class="sa-device-badge" :class="deviceOnline ? 'is-online' : 'is-offline'">
+                  <span class="sa-dot" :class="deviceOnline ? 'online' : 'offline'"></span>
+                  <span>{{ fingerprintDeviceId || 'esp32-s3-cam-01' }} · {{ deviceOnline ? 'ONLINE' : 'OFFLINE' }}</span>
+                </span>
+              </div>
+
+              <div class="sa-fp-steps">
+                <div class="sa-fp-step">
+                  <span class="sa-fp-num">B1</span>
+                  <span>Chọn nhân viên từ danh sách</span>
+                </div>
+                <div class="sa-fp-step">
+                  <span class="sa-fp-num">B2</span>
+                  <span>Chọn Finger Slot ID (0–999)</span>
+                </div>
+                <div class="sa-fp-step">
+                  <span class="sa-fp-num">B3</span>
+                  <span>Đặt cùng 1 ngón tay 2 lần lên AS608</span>
+                </div>
+              </div>
+
+              <div class="sa-fp-grid">
+                <div class="sa-field">
+                  <label for="sa-finger-id">Finger Slot ID (0–999)</label>
+                  <input id="sa-finger-id" v-model.number="fingerId" type="number" min="0" max="999" :disabled="fingerprintBusy" />
+                </div>
+                <div class="sa-field">
+                  <label for="sa-fp-device">Mã thiết bị ESP32-S3</label>
+                  <input id="sa-fp-device" v-model.trim="fingerprintDeviceId" type="text" placeholder="esp32-s3-cam-01" :disabled="fingerprintBusy" />
+                </div>
+                <div class="sa-fp-action">
+                  <button
+                    type="button"
+                    class="sa-btn-emerald"
+                    :disabled="!canEnrollFingerprint || fingerprintBusy"
+                    @click="enrollFingerprint"
+                  >
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M12 11a4 4 0 0 1 4 4v1"/>
+                      <path d="M8 15v-1a4 4 0 0 1 8 0"/>
+                      <path d="M5 16v-2a7 7 0 0 1 14 0v2"/>
+                    </svg>
+                    <span>{{ fingerprintBusy ? 'Đang chờ chạm tay AS608…' : 'Quét & Gán vân tay' }}</span>
+                  </button>
+                </div>
+              </div>
+
+              <div v-if="fingerprintMessage" class="sa-alert" :class="fingerprintOk ? 'is-success' : 'is-error'" role="status">
+                <strong>{{ fingerprintOk ? 'Hoàn tất:' : 'Trạng thái:' }}</strong>
+                <span>{{ fingerprintMessage }}</span>
+              </div>
+            </article>
+          </section>
+        </div>
+        <dialog ref="deleteDialog" class="sa-delete-dialog" aria-labelledby="sa-delete-title"
+                @cancel.prevent="closeEmployeeDelete">
+          <form v-if="deleteTarget" @submit.prevent="submitEmployeeDelete">
+            <h2 id="sa-delete-title">{{ deleteTarget.phase === 'setup' ? 'Tạo mật khẩu quản trị' : 'Xóa nhân viên?' }}</h2>
+            <strong class="sa-delete-person">{{ deleteTarget.full_name }} · {{ deleteTarget.employee_code }}</strong>
+            <p v-if="deleteTarget.phase === 'loading'">Đang kiểm tra hồ sơ…</p>
+            <p v-else-if="deleteTarget.phase === 'setup'">Đặt mật khẩu từ 10 đến 128 ký tự. Sau đó, nhập lại mật khẩu để xác nhận xóa.</p>
+            <template v-else-if="deleteTarget.phase === 'confirm'">
+              <p>Hệ thống sẽ sao lưu, xóa dữ liệu khuôn mặt và thu hồi quyền mở cửa. Mẫu vân tay trên AS608 vẫn còn.</p>
+              <p>Hồ sơ đã có lịch sử hoặc đã gán vân tay sẽ ngừng hoạt động và giữ mã nhân viên. Lịch sử chấm công và mở cửa được giữ nguyên.</p>
+            </template>
+            <template v-if="['setup', 'confirm'].includes(deleteTarget.phase)">
+              <div class="sa-field">
+                <label for="sa-delete-password">{{ deleteTarget.phase === 'setup' ? 'Mật khẩu mới' : 'Mật khẩu quản trị' }}</label>
+                <input ref="deletePassword" id="sa-delete-password" type="password" required maxlength="128"
+                       :autocomplete="deleteTarget.phase === 'setup' ? 'new-password' : 'current-password'"
+                       :disabled="deleteTarget.busy" />
+              </div>
+              <div class="sa-field" v-if="deleteTarget.phase === 'setup'">
+                <label for="sa-delete-repeat">Nhập lại mật khẩu</label>
+                <input ref="deleteRepeat" id="sa-delete-repeat" type="password" required maxlength="128"
+                       autocomplete="new-password" :disabled="deleteTarget.busy" />
+              </div>
+            </template>
+            <div v-if="deleteTarget.error" class="sa-alert is-error" role="alert">{{ deleteTarget.error }}</div>
+            <div class="sa-delete-actions">
+              <button class="sa-ghost-btn" type="button" :disabled="deleteTarget.busy" @click="closeEmployeeDelete">Hủy</button>
+              <button v-if="['setup', 'confirm'].includes(deleteTarget.phase)" class="sa-btn-primary"
+                      :class="{ 'sa-confirm-delete': deleteTarget.phase === 'confirm' }"
+                      type="submit" :disabled="deleteTarget.busy">
+                {{ deleteTarget.busy ? 'Đang xử lý…' : deleteTarget.phase === 'setup' ? 'Tạo mật khẩu' : 'Xác nhận xóa' }}
+              </button>
+            </div>
+          </form>
+        </dialog>
+      </main>
+    </div>
+  </div>
+</div>
+<script src="/static/vue.global.prod.js"></script>
+<script>
+const enrollment = {
+  data() {
+    return {
+      sidebarCollapsed: false,
+      mobileMenuOpen: false,
+      backendConnected: false,
+      deviceStatusData: null,
+      devicePollTimer: null,
+      pollingDevice: false,
+      loadingEmployees: false,
+      refreshing: false,
+      employees: [],
+      employeeId: '',
+      employeeSearch: '',
+      showCreateForm: false,
+      newEmployeeCode: '',
+      newEmployeeName: '',
+      files: [],
+      previewUrls: [],
+      isDragging: false,
+      busy: false,
+      message: '',
+      ok: false,
+      creatingEmployee: false,
+      deleteTarget: null,
+      deleteNotice: '',
+      fingerId: 0,
+      fingerprintDeviceId: 'esp32-s3-cam-01',
+      fingerprintBusy: false,
+      fingerprintMessage: '',
+      fingerprintOk: false
+    };
+  },
+  computed: {
+    employeeLocked() {
+      return this.busy || this.creatingEmployee || this.fingerprintBusy || Boolean(this.deleteTarget);
+    },
+    filesValid() {
+      return this.files.length >= 3 && this.files.length <= 5;
+    },
+    canSubmit() {
+      return !this.employeeLocked && !this.loadingEmployees && Boolean(this.selectedEmployeeInfo) && this.filesValid;
+    },
+    canEnrollFingerprint() {
+      return !this.employeeLocked && !this.loadingEmployees && Boolean(this.selectedEmployeeInfo) &&
+        Number.isInteger(this.fingerId) && this.fingerId >= 0 && this.fingerId <= 999 &&
+        Boolean(this.fingerprintDeviceId.trim());
+    },
+    canCreateEmployee() {
+      return this.newEmployeeCode.length > 0 && this.newEmployeeName.length > 0;
+    },
+    progressPercent() {
+      return Math.min(100, Math.round((this.files.length / 5) * 100));
+    },
+    filteredEmployees() {
+      const q = (this.employeeSearch || '').toLowerCase();
+      if (!q) return this.employees;
+      return this.employees.filter(p =>
+        String(p.employee_code || '').toLowerCase().includes(q) ||
+        String(p.full_name || '').toLowerCase().includes(q) ||
+        String(p.id || '').includes(q)
+      );
+    },
+    selectedEmployeeInfo() {
+      if (!this.employeeId) return null;
+      return this.employees.find(e => String(e.id) === String(this.employeeId)) || null;
+    },
+    employeeInitials() {
+      const info = this.selectedEmployeeInfo;
+      return info ? this.initialsOf(info.full_name) : 'NV';
+    },
+    deviceOnline() {
+      return String(this.deviceStatusData?.status || '').toUpperCase() === 'ONLINE';
+    },
+    deviceStatusSummary() {
+      const devId = (this.deviceStatusData && this.deviceStatusData.device_id) || this.fingerprintDeviceId || 'esp32-s3-cam-01';
+      return `${devId}: ${this.deviceOnline ? 'ONLINE' : 'OFFLINE'}`;
+    }
+  },
+  watch: {
+    employeeId(next, previous) {
+      if (String(next) === String(previous)) return;
+      if (next) this.deleteNotice = '';
+      this.fingerprintMessage = '';
+      if (this.files.length && previous) {
+        this.clearFiles();
+        this.ok = false;
+        this.message = 'Đã bỏ ảnh của hồ sơ trước. Hãy chọn ảnh cho nhân viên vừa chọn.';
+      }
+    },
+    fingerprintDeviceId() {
+      this.deviceStatusData = null;
+    }
+  },
+  mounted() {
+    this.refreshAll();
+    this.devicePollTimer = setInterval(() => {
+      if (document.visibilityState !== 'hidden') {
+        this.loadDeviceStatus();
+      }
+    }, 12000);
+  },
+  beforeUnmount() {
+    if (this.devicePollTimer) {
+      clearInterval(this.devicePollTimer);
+      this.devicePollTimer = null;
+    }
+    this.clearPreviews();
+  },
+  methods: {
+    initialsOf(fullName) {
+      if (!fullName) return 'NV';
+      const parts = String(fullName).trim().split(/\s+/);
+      if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+      return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+    },
+    selectEmployee(id) {
+      if (this.employeeLocked) return;
+      this.employeeId = String(id);
+      this.message = '';
+      this.fingerprintMessage = '';
+    },
+    toggleCreateForm() {
+      this.showCreateForm = !this.showCreateForm;
+    },
+    toggleSidebarMenu() {
+      if (window.innerWidth <= 820) {
+        this.mobileMenuOpen = !this.mobileMenuOpen;
+      } else {
+        this.sidebarCollapsed = !this.sidebarCollapsed;
+      }
+    },
+    async refreshAll() {
+      this.refreshing = true;
+      try {
+        await Promise.all([this.loadEmployees(), this.loadDeviceStatus()]);
+      } finally {
+        this.refreshing = false;
+      }
+    },
+    async loadDeviceStatus() {
+      const deviceId = this.fingerprintDeviceId.trim();
+      if (!deviceId || this.pollingDevice) return;
+      this.pollingDevice = true;
+      try {
+        const device = await this.requestJson(`/api/v1/devices/${encodeURIComponent(deviceId)}/mqtt-status`);
+        if (this.fingerprintDeviceId === deviceId) {
+          this.deviceStatusData = device;
+          this.backendConnected = true;
+        }
+      } catch (_) {
+        if (this.fingerprintDeviceId === deviceId) this.deviceStatusData = null;
+      } finally {
+        this.pollingDevice = false;
+      }
+    },
+    async loadEmployees() {
+      if (this.loadingEmployees || this.employeeLocked) return;
+      this.loadingEmployees = true;
+      try {
+        const employees = [];
+        for (let page = 1; ; page++) {
+          const data = await this.requestJson(`/api/v1/employees?page=${page}&page_size=100&active=true`);
+          employees.push(...data.items);
+          if (!data.items.length || employees.length >= data.total) break;
+        }
+        this.employees = employees;
+        this.backendConnected = true;
+        if (this.employeeId && !this.selectedEmployeeInfo) this.employeeId = '';
+      } catch (error) {
+        this.employees = [];
+        this.backendConnected = false;
+        this.ok = false;
+        this.message = 'Không tải được danh sách nhân viên từ backend';
+      } finally {
+        this.loadingEmployees = false;
+      }
+    },
+    notifyEmployeeChange() {
+      try { localStorage.setItem('sa-employees-changed', String(Date.now())); }
+      catch (_) { /* Reports also refresh periodically when storage is disabled. */ }
+    },
+    adminRequest(path, method = 'GET', body) {
+      return this.requestJson(path, {
+        method, mode: 'same-origin', redirect: 'error', cache: 'no-store',
+        headers: { 'X-Attendance-Admin': '1', ...(body ? { 'Content-Type': 'application/json' } : {}) },
+        body: body ? JSON.stringify(body) : undefined
+      }, 30000);
+    },
+    async openEmployeeDelete() {
+      const person = this.selectedEmployeeInfo;
+      if (!person || this.employeeLocked || this.loadingEmployees) return;
+      this.deleteNotice = '';
+      this.deleteTarget = { ...person, phase: 'loading', busy: false, error: '' };
+      const target = this.deleteTarget;
+      this.$refs.deleteDialog.showModal();
+      try {
+        const [status, current] = await Promise.all([
+          this.adminRequest('/api/v1/attendance/admin-status'),
+          this.requestJson('/api/v1/employees/' + target.id, { cache: 'no-store' })
+        ]);
+        if (this.deleteTarget !== target) return;
+        if (!current.active || current.id !== target.id || current.employee_code !== target.employee_code ||
+            current.full_name !== target.full_name || !current.updated_at) {
+          throw new Error('Hồ sơ đã thay đổi. Hãy tải lại danh sách và kiểm tra.');
+        }
+        target.updated_at = current.updated_at;
+        target.phase = status.configured ? 'confirm' : 'setup';
+        this.$nextTick(() => this.$refs.deletePassword?.focus());
+      } catch (error) {
+        if (this.deleteTarget !== target) return;
+        target.phase = 'blocked';
+        target.error = error.message || 'Không kiểm tra được hồ sơ.';
+      }
+    },
+    closeEmployeeDelete() {
+      if (this.deleteTarget?.busy) return;
+      if (this.$refs.deletePassword) this.$refs.deletePassword.value = '';
+      if (this.$refs.deleteRepeat) this.$refs.deleteRepeat.value = '';
+      this.$refs.deleteDialog.close();
+      this.deleteTarget = null;
+    },
+    async submitEmployeeDelete() {
+      const target = this.deleteTarget;
+      if (!target || target.busy || !['setup', 'confirm'].includes(target.phase)) return;
+      if (this.selectedEmployeeInfo?.id !== target.id) {
+        target.phase = 'blocked';
+        target.error = 'Nhân viên đang chọn đã thay đổi. Hãy kiểm tra lại.';
+        return;
+      }
+      const setup = target.phase === 'setup';
+      const password = this.$refs.deletePassword.value;
+      if (!password.trim() || (setup && Array.from(password).length < 10)) {
+        target.error = setup ? 'Mật khẩu cần ít nhất 10 ký tự.' : 'Hãy nhập mật khẩu quản trị.';
+        return;
+      }
+      if (setup && password !== this.$refs.deleteRepeat.value) {
+        target.error = 'Hai mật khẩu chưa khớp.';
+        return;
+      }
+      this.$refs.deletePassword.value = '';
+      if (setup) this.$refs.deleteRepeat.value = '';
+      target.error = '';
+      target.busy = true;
+      try {
+        if (setup) {
+          await this.adminRequest('/api/v1/attendance/admin-setup', 'POST', { password });
+          target.phase = 'confirm';
+          return;
+        }
+        const result = await this.adminRequest('/api/v1/employees/' + target.id, 'DELETE', {
+          password, employee_code: target.employee_code, updated_at: target.updated_at
+        });
+        if (result.employee_id !== target.id) throw new Error('Hãy tải lại danh sách để kiểm tra kết quả.');
+        this.employees = this.employees.filter(item => item.id !== target.id);
+        this.clearFiles();
+        this.employeeId = '';
+        this.employeeSearch = '';
+        this.fingerId = 0;
+        this.fingerprintMessage = this.message = '';
+        this.deleteNotice = 'Đã xóa ' + target.full_name + ' khỏi danh sách hoạt động. ' +
+          (result.archived ? 'Mã ' + target.employee_code + ' được giữ lại.' : 'Có thể dùng lại mã ' + target.employee_code + '.');
+        this.notifyEmployeeChange();
+        target.busy = false;
+        this.closeEmployeeDelete();
+      } catch (error) {
+        target.error = error.message || 'Không thể xóa nhân viên.';
+      } finally {
+        target.busy = false;
+        if (this.deleteTarget === target) this.$nextTick(() => this.$refs.deletePassword?.focus());
+      }
+    },
+    async createEmployee() {
+      if (!this.canCreateEmployee || this.employeeLocked || this.loadingEmployees) return;
+      this.creatingEmployee = true;
+      this.message = '';
+      this.ok = false;
+      try {
+        const employee = await this.requestJson(`/api/v1/employees`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+          body: JSON.stringify({
+            employee_code: this.newEmployeeCode,
+            full_name: this.newEmployeeName,
+            active: true
+          })
+        }, 60000);
+        this.employees = [employee, ...this.employees.filter(item => Number(item.id) !== Number(employee.id))];
+        this.employeeId = String(employee.id);
+        this.notifyEmployeeChange();
+        this.newEmployeeCode = '';
+        this.newEmployeeName = '';
+        this.showCreateForm = false;
+        this.ok = true;
+        this.message = `Đã tạo nhân viên ${employee.employee_code} - ${employee.full_name}. Bây giờ hãy chọn 3-5 ảnh.`;
+      } catch (error) {
+        this.message = error.message || 'Không thể tạo nhân viên';
+      } finally {
+        this.creatingEmployee = false;
+      }
+    },
+    triggerFileInput() {
+      if (this.busy) return;
+      if (this.$refs.fileInput) {
+        this.$refs.fileInput.click();
+      }
+    },
+    filterImageFiles(rawList) {
+      const supportedTypes = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/bmp']);
+      const supportedExtensions = /\.(jpe?g|png|webp|bmp)$/i;
+      return Array.from(rawList || []).filter(file =>
+        supportedTypes.has(String(file.type || '').toLowerCase()) || supportedExtensions.test(file.name)
+      );
+    },
+    addImages(fileList) {
+      if (this.busy || !fileList?.length) return;
+      const images = this.filterImageFiles(fileList);
+      this.ok = false;
+      this.message = images.length ? '' : 'Vui lòng chọn ảnh JPG, PNG, WEBP hoặc BMP.';
+      for (const file of images) {
+        if (this.files.some(old => old.name === file.name && old.size === file.size && old.lastModified === file.lastModified)) {
+          this.message = 'Đã bỏ qua ảnh được chọn trùng.';
+          continue;
+        }
+        if (this.files.length === 5) {
+          this.message = 'Đã đủ 5 ảnh. Hãy xóa bớt ảnh trước khi thêm ảnh khác.';
+          break;
+        }
+        this.previewUrls.push(URL.createObjectURL(file));
+        this.files.push(file);
+      }
+    },
+    onFiles(event) {
+      this.addImages(event.target.files);
+      event.target.value = '';
+    },
+    onDragOver() {
+      this.isDragging = true;
+    },
+    onDragLeave() {
+      this.isDragging = false;
+    },
+    onDrop(event) {
+      this.isDragging = false;
+      this.addImages(event.dataTransfer?.files);
+    },
+    removeFile(index) {
+      if (this.busy || !this.files[index]) return;
+      URL.revokeObjectURL(this.previewUrls[index]);
+      this.previewUrls.splice(index, 1);
+      this.files.splice(index, 1);
+      this.message = '';
+    },
+    clearFiles() {
+      this.clearPreviews();
+      this.files = [];
+      if (this.$refs.fileInput) {
+        this.$refs.fileInput.value = '';
+      }
+    },
+    clearPreviews() {
+      this.previewUrls.forEach(url => URL.revokeObjectURL(url));
+      this.previewUrls = [];
+    },
+    async enroll() {
+      if (!this.canSubmit) return;
+      this.busy = true;
+      this.message = '';
+      this.ok = false;
+      try {
+        const form = new FormData();
+        form.append('employee_id', this.employeeId);
+        this.files.forEach(file => form.append('files', file, file.name));
+        const enrollment = await this.requestJson(`/api/v1/faces/enroll`, {
+          method: 'POST',
+          body: form
+        }, 60000);
+        this.ok = true;
+        this.message = 'Đăng ký thành công ' + enrollment.accepted_images + ' ảnh cho nhân viên #' + enrollment.employee_id;
+        this.clearFiles();
+      } catch (error) {
+        this.message = error.message || 'Không thể đăng ký khuôn mặt';
+      } finally {
+        this.busy = false;
+      }
+    },
+    async requestJson(url, options = {}, timeoutMs = 15000) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      try {
+        const response = await fetch(url, { ...options, signal: controller.signal, headers: { Accept: 'application/json', ...(options.headers || {}) } });
+        let envelope;
+        try { envelope = await response.json(); } catch (_) { throw new Error(`Máy chủ trả về dữ liệu không hợp lệ (HTTP ${response.status}).`); }
+        if (!response.ok || !envelope.success) throw new Error(envelope.error ? envelope.error.message : `Yêu cầu thất bại (HTTP ${response.status}).`);
+        return envelope.data;
+      } catch (error) {
+        if (error.name === 'AbortError') throw new Error('Chưa nhận được xác nhận từ máy chủ. Hãy kiểm tra kết quả trước khi thử lại.');
+        throw error;
+      } finally {
+        clearTimeout(timer);
+      }
+    },
+    async waitForFingerprintCommand(deviceId, commandId) {
+      const deadline = Date.now() + 90000;
+      while (Date.now() < deadline) {
+        const command = await this.requestJson(`/api/v1/devices/${encodeURIComponent(deviceId)}/commands/${encodeURIComponent(commandId)}`);
+        const status = String(command.status || '').toUpperCase();
+        if (status === 'COMPLETED') return command;
+        if (['FAILED', 'REJECTED'].includes(status)) throw new Error(command.message || `Thiết bị không thể đăng ký vân tay (${status}).`);
+        await new Promise(resolve => setTimeout(resolve, 1000));
+      }
+      throw new Error('Hết thời gian chờ thiết bị. Vui lòng kiểm tra ESP32 đang ONLINE và thử lại.');
+    },
+    async enrollFingerprint() {
+      if (!this.canEnrollFingerprint || this.fingerprintBusy) return;
+      const employee = this.selectedEmployeeInfo;
+      this.fingerprintBusy = true;
+      this.fingerprintMessage = 'Đang gửi lệnh đến cảm biến. Hãy đặt ngón tay vào AS608 hai lần khi được yêu cầu.';
+      this.fingerprintOk = false;
+      try {
+        const deviceId = this.fingerprintDeviceId.trim();
+        const fingerId = Number(this.fingerId);
+        const command = await this.requestJson(`/api/v1/devices/${encodeURIComponent(deviceId)}/commands/enroll-fingerprint`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ finger_id: fingerId })
+        });
+        const completed = await this.waitForFingerprintCommand(deviceId, command.command_id);
+        if (completed.device_id !== deviceId || completed.command_id !== command.command_id ||
+            completed.result?.finger_id !== fingerId) {
+          throw new Error('Thiết bị xác nhận sai lệnh hoặc vị trí vân tay. Chưa gán cho nhân viên.');
+        }
+        await this.requestJson(`/api/v1/fingerprints/credentials`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ employee_id: Number(employee.id), device_id: deviceId, finger_id: fingerId })
+        });
+        this.fingerprintOk = true;
+        this.fingerprintMessage = `Đã đăng ký và gán vân tay slot ${fingerId} cho ${employee.full_name}.`;
+      } catch (error) {
+        this.fingerprintMessage = error.message || 'Không thể đăng ký vân tay.';
+      } finally {
+        this.fingerprintBusy = false;
+      }
+    }
+  }
+};
+Vue.createApp(enrollment).mount('#enrollment');
+</script>
+</body>
+</html>

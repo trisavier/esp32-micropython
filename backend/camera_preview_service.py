@@ -8,7 +8,11 @@ from ipaddress import IPv4Address, ip_address
 import socket
 from threading import Lock
 
+import cv2
+import numpy as np
+
 from backend.config import get_settings
+from backend.face_service import ROTATION_CODES, rotate_image
 
 
 ALLOWED_DEVICE_PATHS = frozenset(
@@ -162,4 +166,36 @@ def request_camera_device(
         status_code=status_code,
         content_type=content_type,
         body=body,
+    )
+
+
+def rotate_jpeg_snapshot(image_bytes: bytes, rotation_deg: int) -> bytes:
+    """Rotate one in-memory JPEG clockwise by 0, 90, 180, or 270 degrees."""
+    if rotation_deg == 0:
+        return image_bytes
+    if rotation_deg not in ROTATION_CODES:
+        raise CameraDeviceValidationError(
+            "CAMERA_DEVICE_ROTATION_DEG must be one of: 0, 90, 180, 270"
+        )
+    encoded = np.frombuffer(image_bytes, dtype=np.uint8)
+    image = cv2.imdecode(encoded, cv2.IMREAD_COLOR)
+    if image is None or image.size == 0:
+        raise CameraDeviceProtocolError("ESP32 returned an unreadable JPEG snapshot")
+    rotated = rotate_image(image, rotation_deg)
+    ok, output = cv2.imencode(".jpg", rotated, [int(cv2.IMWRITE_JPEG_QUALITY), 95])
+    if not ok:
+        raise CameraDeviceProtocolError("Failed to encode rotated JPEG snapshot")
+    return output.tobytes()
+
+
+def fetch_camera_snapshot(device_host: str) -> CameraDeviceResponse:
+    """Fetch one ESP32 snapshot and apply configured device rotation in RAM."""
+    response = request_camera_device(device_host, "/snapshot")
+    rotation_deg = get_settings().camera_device_rotation_deg
+    if response.status_code != 200 or rotation_deg == 0:
+        return response
+    return CameraDeviceResponse(
+        status_code=response.status_code,
+        content_type=response.content_type,
+        body=rotate_jpeg_snapshot(response.body, rotation_deg),
     )

@@ -1,6 +1,7 @@
 param(
     [switch]$NoResetDevice,
-    [switch]$FlashFirmware
+    [switch]$FlashFirmware,
+    [switch]$RestartBackend
 )
 
 $ErrorActionPreference = "Continue"
@@ -23,6 +24,56 @@ function Test-ListeningPort([int]$Port) {
     return $null -ne (Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue)
 }
 
+function Test-ProjectFastApiProcess($ProcessInfo) {
+    # The Windows venv launcher may run the server in a child of the venv Python.
+    # Require the exact executable path, not a substring shared by sibling projects.
+    $serverCommand = '^\s*(?:"[^"]+"|\S+)\s+-m\s+uvicorn\s+backend\.main:app\s+--host\s+0\.0\.0\.0\s+--port\s+8000\s*$'
+    if ($ProcessInfo.Name -ne 'python.exe' -or $ProcessInfo.CommandLine -notmatch $serverCommand) {
+        return $false
+    }
+    if ($ProcessInfo.ExecutablePath -eq $Python) { return $true }
+    if (-not $ProcessInfo.ParentProcessId) { return $false }
+    $parent = Get-CimInstance Win32_Process -Filter "ProcessId = $($ProcessInfo.ParentProcessId)" -ErrorAction SilentlyContinue
+    return ($null -ne $parent -and $parent.ExecutablePath -eq $Python -and
+        $parent.CreationDate -le $ProcessInfo.CreationDate -and $parent.CommandLine -match $serverCommand)
+}
+
+function Ensure-ProjectFastApi {
+    $owners = @(Get-NetTCPConnection -LocalPort 8000 -State Listen -ErrorAction SilentlyContinue |
+        Select-Object -ExpandProperty OwningProcess -Unique)
+    if ($owners.Count -gt 1) {
+        throw "Nhieu tien trinh dang nghe cong 8000. Hay kiem tra xung dot cong truoc khi chay."
+    }
+    if ($owners.Count -eq 1) {
+        $owner = $owners[0]
+        # Pin the process handle before checking its identity to avoid PID reuse.
+        $listener = Get-Process -Id $owner -ErrorAction Stop
+        [void]$listener.Handle
+        $processInfo = Get-CimInstance Win32_Process -Filter "ProcessId = $owner" -ErrorAction Stop
+        if (-not (Test-ProjectFastApiProcess $processInfo)) {
+            throw "Cong 8000 dang duoc PID $owner su dung. Khong xac minh duoc FastAPI cua $ProjectRoot. Hay giai phong cong truoc khi chay."
+        }
+        if (-not $RestartBackend) { return }
+        Write-Host "[RUN] Dang khoi dong lai FastAPI cua $ProjectRoot..."
+        Stop-Process -InputObject $listener -Force -ErrorAction Stop
+        if (-not $listener.WaitForExit(5000) -or (Test-ListeningPort 8000)) {
+            throw "Cong 8000 van dang duoc su dung, khong the khoi dong lai FastAPI."
+        }
+    }
+
+    if (-not (Test-ListeningPort 8000)) {
+        Start-Process -FilePath $Python `
+            -ArgumentList @("-m", "uvicorn", "backend.main:app", "--host", "0.0.0.0", "--port", "8000") `
+            -WorkingDirectory $ProjectRoot `
+            -RedirectStandardOutput (Join-Path $LogRoot "fastapi.out.log") `
+            -RedirectStandardError (Join-Path $LogRoot "fastapi.err.log") `
+            -WindowStyle Hidden | Out-Null
+        Write-Host "[RUN] Dang khoi dong FastAPI..."
+    } else {
+        throw "Cong 8000 vua bi chiem, khong the khoi dong FastAPI."
+    }
+}
+
 function Wait-HttpHealth([string]$Url, [int]$TimeoutSeconds = 20) {
     $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
     do {
@@ -37,14 +88,24 @@ function Wait-HttpHealth([string]$Url, [int]$TimeoutSeconds = 20) {
     return $false
 }
 
-function Wait-DeviceOnline([string]$DeviceId, [int]$TimeoutSeconds = 30) {
+function Wait-DeviceOnline(
+    [string]$DeviceId,
+    [int]$TimeoutSeconds = 30,
+    [DateTimeOffset]$AfterReset = [DateTimeOffset]::MinValue
+) {
     $url = "http://127.0.0.1:8000/api/v1/devices/$DeviceId/mqtt-status"
     $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
     do {
         try {
             $response = Invoke-RestMethod -Uri $url -TimeoutSec 2
             $data = $response.data
-            if ($response.success -eq $true -and $data.status -eq "ONLINE" -and $data.stale -ne $true) {
+            # Only a new heartbeat can confirm a reset. Pre-reset ONLINE may
+            # remain cached for 45 s. last_seen_at uses the backend's PC clock.
+            $seenAt = [DateTimeOffset]::MinValue
+            if ($response.success -eq $true -and $data.device_id -eq $DeviceId -and
+                $data.status -eq "ONLINE" -and $data.stale -eq $false -and
+                [DateTimeOffset]::TryParse([string]$data.last_seen_at, [ref]$seenAt) -and
+                $seenAt -gt $AfterReset) {
                 Write-Host "[OK] ESP32 MQTT: ONLINE"
                 return $true
             }
@@ -145,42 +206,33 @@ function Ensure-WifiConnection {
 }
 
 function Resolve-Esp32Port {
+    # Match the USB inventory used by mpremote. Win32_SerialPort can omit the
+    # CH343 but still show COM9/COM10 from Bluetooth.
     $configured = $env:ESP32_PORT
-    if ($configured -and $configured -match '^COM\d+$') {
-        return $configured
+    $inventory = @'
+from serial.tools.list_ports import comports
+import os
+for port in comports():
+    if port.vid is None or 'bluetooth' in str(port.description).lower():
+        continue
+    if os.getenv('ESP32_PORT') or port.vid in (0x1A86, 0x10C4, 0x303A, 0x0403):
+        print(port.device)
+'@
+    $usbPorts = @(& $Python -c $inventory |
+        Where-Object { $_ -match '^COM\d+$' })
+    if ($LASTEXITCODE -ne 0) {
+        Write-Warning "Khong doc duoc danh sach cong USB bang pyserial."
+        return $null
     }
-
-    $serialPorts = @(Get-CimInstance Win32_SerialPort -ErrorAction SilentlyContinue)
-    # Prefer the known ESP32 port, then accept only USB/UART-style devices.
-    # Never fall back to Bluetooth serial ports: mpremote can hang on them.
-    $preferred = $serialPorts | Where-Object {
-        $_.DeviceID -eq "COM19"
-    } | Select-Object -First 1
-    if (-not $preferred) {
-        $preferred = $serialPorts | Where-Object {
-            $_.Name -match "USB|CP210|CH340|CH343|UART|ESP32|JTAG" -and
-            $_.Name -notmatch "Bluetooth"
-        } | Select-Object -First 1
+    if ($configured) {
+        if ($usbPorts -contains $configured) { return $configured }
+        Write-Warning "ESP32_PORT khong trung voi cong USB dang ket noi."
+        return $null
     }
-    if ($preferred) {
-        return $preferred.DeviceID
-    }
-
-    # CH343/USB-JTAG devices may appear only through PnP inventory on Windows.
-    $pnpPreferred = Get-CimInstance Win32_PnPEntity -ErrorAction SilentlyContinue |
-        Where-Object {
-            $_.Name -match '\(COM\d+\)' -and
-            $_.Name -match 'USB|CH340|CH343|CP210|ESP32|JTAG' -and
-            $_.Name -notmatch 'Bluetooth'
-        } | Select-Object -First 1
-    if ($pnpPreferred -and $pnpPreferred.Name -match '\((COM\d+)\)') {
-        return $Matches[1]
-    }
-
-    # Some USB-UART drivers do not expose Win32_SerialPort; use .NET as fallback.
-    $dotNetPorts = @([System.IO.Ports.SerialPort]::GetPortNames())
-    if ($dotNetPorts -contains "COM19") {
-        return "COM19"
+    if ($usbPorts -contains 'COM19') { return 'COM19' }
+    if ($usbPorts.Count -eq 1) { return $usbPorts[0] }
+    if ($usbPorts.Count -gt 1) {
+        Write-Warning "Co nhieu cong USB. Hay dat ESP32_PORT truoc khi nap firmware."
     }
     return $null
 }
@@ -262,32 +314,11 @@ if (-not (Test-ListeningPort 1883)) {
     }
 }
 
-if (-not (Test-ListeningPort 8000)) {
-    Start-Process -FilePath $Python `
-        -ArgumentList @("-m", "uvicorn", "backend.main:app", "--host", "0.0.0.0", "--port", "8000") `
-        -WorkingDirectory $ProjectRoot `
-        -RedirectStandardOutput (Join-Path $LogRoot "fastapi.out.log") `
-        -RedirectStandardError (Join-Path $LogRoot "fastapi.err.log") `
-        -WindowStyle Hidden | Out-Null
-    Write-Host "[RUN] Dang khoi dong FastAPI..."
-}
-
-if (-not (Test-ListeningPort 1880)) {
-    $nodeRed = Get-Command node-red.cmd -ErrorAction SilentlyContinue
-    if ($nodeRed) {
-        Start-Process -FilePath $nodeRed.Source `
-            -WorkingDirectory $ProjectRoot `
-            -RedirectStandardOutput (Join-Path $LogRoot "nodered.out.log") `
-            -RedirectStandardError (Join-Path $LogRoot "nodered.err.log") `
-            -WindowStyle Hidden | Out-Null
-        Write-Host "[RUN] Dang khoi dong Node-RED..."
-    } else {
-        Write-Warning "Khong tim thay node-red.cmd; dashboard chua san sang."
-    }
-}
+Ensure-ProjectFastApi
 
 if (Wait-HttpHealth "http://127.0.0.1:8000/api/v1/health" 25) {
     Write-Host "[OK] FastAPI: http://127.0.0.1:8000"
+    Write-Host "[OK] Dashboard: http://127.0.0.1:8000/attendance-report"
 } else {
     Write-Warning "FastAPI chua tra health OK. Xem run_logs\fastapi.err.log"
 }
@@ -296,7 +327,7 @@ $wifiReady = Ensure-WifiConnection
 $networkChanged = if ($wifiReady) { Sync-FirmwareNetwork } else { $false }
 $devicePort = Resolve-Esp32Port
 if (-not $wifiReady) {
-    Write-Warning "Bo qua dong bo IP va reset ESP32 vi may tinh chua ket noi Wi-Fi cua thiet bi. FastAPI/Node-RED van chay."
+    Write-Warning "Bo qua dong bo IP va reset ESP32 vi may tinh chua ket noi Wi-Fi cua thiet bi."
 } elseif (-not $devicePort) {
     Write-Warning "Chua tim thay cong USB-UART ESP32 (uu tien COM19). Khong dung cong Bluetooth de nap firmware."
 } else {
@@ -366,17 +397,18 @@ if (-not $wifiReady) {
     if (-not $NoResetDevice) {
         & $Python -m mpremote connect $devicePort reset
         if ($LASTEXITCODE -eq 0) {
+            $resetCompletedAt = [DateTimeOffset]::UtcNow
             Write-Host "[OK] Da reset ESP32; firmware se tu khoi dong main.py"
             # Camera/TFT initialization can take longer after a cold reset;
             # allow a full minute before reporting a genuine offline state.
-            [void](Wait-DeviceOnline "esp32-s3-cam-01" 60)
+            [void](Wait-DeviceOnline "esp32-s3-cam-01" 60 -AfterReset $resetCompletedAt)
         } else {
             Write-Warning "Khong reset duoc ESP32. Kiem tra Thonny/serial monitor co dang giu COM hay khong."
         }
     } else {
-        [void](Wait-DeviceOnline "esp32-s3-cam-01" 10)
+        # After a backend restart the next live heartbeat may take 15 s.
+        [void](Wait-DeviceOnline "esp32-s3-cam-01" 25)
     }
 }
 
-Write-Host "[RUN] Dashboard: http://127.0.0.1:1880/dashboard/smart-attendance"
 Write-Host "[RUN] Nhat ky: $LogRoot"

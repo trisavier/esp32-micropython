@@ -101,7 +101,14 @@ class LayoutRecordingDisplay(tft.ILI9341Display):
 
 
 class TFTDisplayTests(unittest.TestCase):
-    def make_display(self, *, decoder_factory=None, recording=False, rotation=1):
+    def make_display(
+        self,
+        *,
+        decoder_factory=None,
+        recording=False,
+        rotation=1,
+        camera_rotation_deg=0,
+    ):
         spi = FakeSPI()
         display_type = RecordingDisplay if recording else tft.ILI9341Display
         display = display_type(
@@ -110,6 +117,7 @@ class TFTDisplayTests(unittest.TestCase):
             decoder_factory=decoder_factory,
             sleep_ms=lambda _milliseconds: None,
             rotation=rotation,
+            camera_rotation_deg=camera_rotation_deg,
         )
         return display, spi
 
@@ -189,6 +197,26 @@ class TFTDisplayTests(unittest.TestCase):
         self.assertEqual(2, len(display.blits))
         self.assertEqual((48, 12, 224, 168), display.blits[-1][1:])
 
+    def test_incomplete_jpeg_replaces_decoder_but_preserves_last_frame(self):
+        class FailingDecoder(FakeDecoder):
+            def decode_into(self, data, framebuffer):
+                if data == b"incomplete":
+                    self.failed = True
+                return not getattr(self, "failed", False)
+
+        display, _ = self.make_display(
+            decoder_factory=lambda **kwargs: FailingDecoder(kwargs), recording=True
+        )
+        display.show_jpeg(b"good", probe=False)
+        buffer = display._framebuffer
+        with self.assertRaises(tft.TFTDisplayError):
+            display.show_jpeg(b"incomplete", probe=False)
+        self.assertTrue(display._camera_frame_visible)
+        self.assertEqual(1, len(display.blits))
+        display.show_jpeg(b"next", probe=False)
+        self.assertEqual(2, len(display.blits))
+        self.assertIs(buffer, display._framebuffer)
+
     def test_camera_jpeg_supports_legacy_decoder_from_board_firmware(self) -> None:
         decoder_instances = []
 
@@ -222,7 +250,7 @@ class TFTDisplayTests(unittest.TestCase):
         )
 
     def test_vietnamese_names_are_transliterated_for_the_builtin_font(self) -> None:
-        self.assertEqual("TRI PHUONG LUAN", tft._ascii_upper("Trí Phương Luân"))
+        self.assertEqual("TU PHUONG LUAN", tft._ascii_upper("Tú Phương Luân"))
 
     def test_landscape_attendance_footer_stays_inside_the_display(self) -> None:
         display, _spi = self.make_display(rotation=1)
@@ -233,7 +261,7 @@ class TFTDisplayTests(unittest.TestCase):
                 "employee": {
                     "id": 9,
                     "employee_code": "NV01",
-                    "full_name": "Trí",
+                    "full_name": "Tú",
                 },
                 "attendance_action": "CHECK_IN",
             },
@@ -284,7 +312,7 @@ class TFTDisplayTests(unittest.TestCase):
                 "FACE",
             )
             display.show_access_result(
-                {"access_result": "GRANTED", "full_name": "Trí", "reason": "AUTHORIZED_FINGERPRINT", "execution_status": "UNLOCKING"}
+                {"access_result": "GRANTED", "full_name": "Tú", "reason": "AUTHORIZED_FINGERPRINT", "execution_status": "UNLOCKING"}
             )
             display.show_access_result(
                 {"access_result": "DENIED", "full_name": "UNKNOWN", "reason": "FINGERPRINT_NOT_REGISTERED"}
@@ -298,7 +326,7 @@ class TFTDisplayTests(unittest.TestCase):
             display.show_camera_overlay()
             display.show_recognizing_overlay()
             display.show_attendance_result(
-                {"employee": {"full_name": "Nguyễn Minh Trí", "employee_code": "NV01"}, "attendance_action": "CHECK_IN"},
+                {"employee": {"full_name": "Nguyễn Minh Tú", "employee_code": "NV01"}, "attendance_action": "CHECK_IN"},
                 "FACE",
             )
             display.show_error("NOT_RECOGNIZED", "Face was not recognized.")
@@ -315,9 +343,87 @@ class TFTDisplayTests(unittest.TestCase):
         self.assertIn("TFT_ENABLED = False", source)
         self.assertIn("TFT_SHOW_CAMERA_FRAME = True", source)
         self.assertIn("TFT_ROTATION = 1", source)
+        # The example pair targets the mounted OV5640. Missing settings on
+        # older boards still use the unrotated fallback in main.py.
+        backend_example = (FIRMWARE_DIR.parent / ".env.example").read_text(encoding="utf-8")
+        self.assertIn("CAMERA_ROTATION_DEG = 90", source.splitlines())
+        self.assertIn("CAMERA_DEVICE_ROTATION_DEG=90", backend_example.splitlines())
         self.assertIn('getattr(device_config, "TFT_ENABLED", False)', main_source)
+        self.assertIn('getattr(device_config, "CAMERA_ROTATION_DEG", 0)', main_source)
         self.assertIn('_tft_call("show_jpeg", frame)', main_source)
         self.assertIn('_tft_call("show_attendance_result", result, "FACE")', main_source)
+
+    def test_camera_quarter_turn_keeps_224x168_layout_and_center_crops_rotated_frame(self) -> None:
+        class CenterMarkedLegacyDecoder:
+            def __init__(self, kwargs):
+                self.kwargs = kwargs
+
+            def get_img_info(self, _data):
+                return [640, 480]
+
+            def decode(self, _data):
+                width = self.kwargs["scale_height"]  # 224 after 90/270 rotation
+                height = self.kwargs["scale_width"]  # 296 after 90/270 rotation
+                buf = bytearray(width * height * 2)
+                row_bytes = width * 2
+                # Paint top band 0x1111, center band 0x2222, bottom band 0x3333.
+                for y in range(height):
+                    val = 0x1111 if y < 64 else (0x2222 if y < 232 else 0x3333)
+                    pixel = bytes(((val >> 8) & 0xFF, val & 0xFF))
+                    buf[y * row_bytes:(y + 1) * row_bytes] = pixel * width
+                return memoryview(buf)
+
+        for cam_deg in (90, 270):
+            decoder_instances = []
+
+            def decoder_factory(**kwargs):
+                decoder = CenterMarkedLegacyDecoder(kwargs)
+                decoder_instances.append(decoder)
+                return decoder
+
+            display, _spi = self.make_display(
+                decoder_factory=decoder_factory,
+                recording=True,
+                rotation=1,
+                camera_rotation_deg=cam_deg,
+            )
+            display.start_camera_preview()
+            display.show_jpeg(b"\xff\xd8portrait-frame\xff\xd9")
+            blitted_bytes, bx, by, bw, bh = display.blits[-1]
+            display.show_camera_overlay()
+            display.show_recognizing_overlay()
+            display.show_attendance_result(
+                {"employee": {"full_name": "Nguyễn Minh Tú", "employee_code": "NV01"}, "attendance_action": "CHECK_IN"},
+                "FACE",
+            )
+            display.show_error("NOT_RECOGNIZED", "Face was not recognized.")
+
+            self.assertEqual((48, 12, 224, 168), (display.preview_x, display.preview_y, display.preview_width, display.preview_height))
+            self.assertEqual((48, 12, 224, 168), (bx, by, bw, bh))
+            self.assertEqual(224 * 168 * 2, len(blitted_bytes))
+            self.assertEqual(b"\x22\x22", bytes(blitted_bytes[:2]))
+            self.assertEqual(b"\x22\x22", bytes(blitted_bytes[-2:]))
+
+            decoder = decoder_instances[0]
+            self.assertEqual(cam_deg, decoder.kwargs["rotation"])
+            self.assertEqual(296, decoder.kwargs["scale_width"])
+            self.assertEqual(224, decoder.kwargs["scale_height"])
+
+        # Portrait TFT (rotation=0) + 90 deg camera also keeps 224x168 layout.
+        portrait_display, _spi = self.make_display(
+            decoder_factory=lambda **kwargs: CenterMarkedLegacyDecoder(kwargs),
+            recording=True,
+            rotation=0,
+            camera_rotation_deg=90,
+        )
+        self.assertEqual((8, 0, 224, 168), (portrait_display.preview_x, portrait_display.preview_y, portrait_display.preview_width, portrait_display.preview_height))
+        portrait_display.start_camera_preview()
+        portrait_display.show_jpeg(b"\xff\xd8portrait-tft\xff\xd9")
+        self.assertEqual((8, 0, 224, 168), portrait_display.blits[-1][1:])
+
+        # Invalid camera rotation must be rejected.
+        with self.assertRaisesRegex(ValueError, "Camera rotation"):
+            self.make_display(rotation=1, camera_rotation_deg=45)
 
 
 if __name__ == "__main__":

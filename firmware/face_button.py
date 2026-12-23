@@ -62,6 +62,7 @@ class ActiveLowButton:
 class FaceScanButton(ActiveLowButton):
     def __init__(self, pin_factory=None):
         super().__init__(FACE_SCAN_BUTTON_PIN, pin_factory=pin_factory)
+        self.enable_press_latch()
 
 
 class CameraResetButton(ActiveLowButton):

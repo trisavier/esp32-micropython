@@ -1,6 +1,143 @@
 # Smart Attendance — Trạng thái và hướng dẫn chạy
 
-## Trạng thái dự án
+## Bản 2.0 dùng SQLite từ ngày 24/12/2026
+
+Chạy `.\run-smart-attendance.cmd` như trước. FastAPI lưu dữ liệu tại
+`data/smart-attendance.sqlite3` trên laptop. ESP32 và máy tính cần kết nối được
+với nhau trên mạng nội bộ. Luồng quét và ghi dữ liệu không phụ thuộc Internet.
+Google Sheets giữ nguyên dữ liệu trước khi chuyển. Không có đồng bộ hai chiều.
+
+FastAPI phục vụ cả trang web và API trên cổng `8000`. Mosquitto tiếp tục dùng
+cổng `1883` cho ESP32. Không cần khởi động Node-RED hay mở cổng `1880`.
+Nếu đã lưu địa chỉ dashboard cũ, hãy đổi dấu trang sang trang báo cáo.
+
+- [Báo cáo chấm công](http://127.0.0.1:8000/attendance-report)
+- [Đăng ký nhân viên, khuôn mặt và vân tay](http://127.0.0.1:8000/face-enrollment)
+- [Xem trước camera](http://127.0.0.1:8000/camera-preview)
+- [Thử nhận diện khuôn mặt](http://127.0.0.1:8000/face-test)
+- [Kiểm tra kho dữ liệu đang chạy](http://127.0.0.1:8000/api/v1/storage/health)
+- [Hướng dẫn sao lưu, khôi phục và chuyển máy](docs/SQLITE.md)
+
+## Dựng lại trên máy Windows mới
+
+Cài Git LFS và Python 3.11, sau đó chạy các lệnh sau trong PowerShell.
+
+```powershell
+git lfs install
+git clone https://github.com/trisavier/esp32-micropython.git smart-attendance2.0
+Set-Location -LiteralPath .\smart-attendance2.0
+git lfs pull
+git lfs fsck
+py -3.11 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r backend/requirements.txt mpremote
+if (!(Test-Path -LiteralPath .env)) { Copy-Item -LiteralPath .env.example -Destination .env }
+if (!(Test-Path -LiteralPath firmware/secrets.py)) { Copy-Item -LiteralPath firmware/config.example.py -Destination firmware/secrets.py }
+```
+
+Hai model đang chạy nằm trong `backend/models/`. Checkpoint và báo cáo nằm
+trong [training](training/README.md). Cấu hình riêng và cơ sở dữ liệu nhân viên
+được giữ ngoài Git. Nếu cài đặt mới hoàn toàn, chạy
+`.\.venv\Scripts\python.exe -m backend.sqlite_admin init`. Nếu chuyển dữ liệu từ máy cũ,
+xem [hướng dẫn khôi phục SQLite](docs/SQLITE.md) trước khi khởi động.
+
+Để kết nối ESP32, cài Mosquitto và cấu hình cổng 1883 trên mạng nội bộ.
+Bật `MQTT_ENABLED=true` trong `.env`. Điền Wi-Fi, địa chỉ máy chủ và các tùy chọn
+phần cứng phù hợp trong `firmware/secrets.py`. Trên bo đã có MicroPython hỗ trợ
+camera và JPEG, dùng `.\run-smart-attendance.cmd -FlashFirmware` để nạp mã Python.
+
+## Xóa nhân viên
+
+Trên laptop chạy FastAPI, mở [Đăng ký nhân viên](http://127.0.0.1:8000/face-enrollment).
+Chọn một người trong danh sách, bấm **Xóa nhân viên** ở phần **Hồ sơ đang chọn**,
+kiểm tra tên và mã, nhập mật khẩu quản trị dùng chung với phần xóa chấm công rồi
+bấm **Xác nhận xóa**.
+
+- Hệ thống sao lưu SQLite vào `data/backups/before-employee-delete/` trước khi xóa.
+  Nếu sao lưu thất bại, hồ sơ vẫn được giữ nguyên.
+- Nhân viên chưa có lịch sử chấm công, mở cửa và chưa gán vân tay sẽ được xóa
+  hẳn khỏi danh sách nhân viên. Có thể dùng lại mã.
+- Với hồ sơ đã có lịch sử hoặc đã gán vân tay, hệ thống giữ mã và tên để tra cứu
+  báo cáo, ngừng tính vào số nhân viên đang hoạt động và thu hồi quyền mở cửa.
+  Mẫu trong AS608 vẫn còn, vị trí vân tay đó vẫn được giữ riêng.
+- Cả hai trường hợp đều xóa mẫu khuôn mặt của người đã chọn trong cơ sở dữ liệu
+  đang dùng. Các bản sao lưu trước đó vẫn chứa dữ liệu cũ.
+
+## Xóa lượt chấm công hôm nay
+
+1. Trên laptop chạy FastAPI, mở [Báo cáo theo ngày](http://127.0.0.1:8000/attendance-report?view=summary).
+   Chọn **Xóa** ở dòng đúng nhân viên hôm nay theo giờ Việt Nam.
+2. Lần đầu, đặt mật khẩu quản trị dài 10–128 ký tự. Bước này chỉ tạo mật khẩu.
+3. Kiểm tra nhân viên và phạm vi xóa, nhập mật khẩu rồi xác nhận riêng.
+   Chọn **Chỉ xóa giờ ra, giữ giờ vào** (`CHECK_OUT`) hoặc **Xóa cả giờ vào
+   và giờ ra** (`ALL`). Nếu mới có `CHECK_IN`, tùy chọn **Xóa giờ vào**
+   (`ALL`) chỉ xóa lượt vào duy nhất.
+
+FastAPI lưu giá trị băm có muối trong `data/.attendance-admin-v1` và tạo bản
+sao đã kiểm tra tại `data/backups/before-attendance-reset/` trước mỗi lần xóa.
+Lượt quét mới vẫn chịu quy tắc chống trùng 30 giây tính từ lượt gần nhất còn
+lưu. Xem [quy trình và cách khôi phục](docs/SQLITE.md).
+
+## Mô hình khuôn mặt đang cấu hình (23/12/2026)
+
+Máy chủ hiện được cấu hình dùng `face_detection_yunet_n_640.onnx` và
+`face_recognition_arcface_w600k_r50.onnx` trong `backend/models/`. Ảnh từ
+ESP32-S3-CAM vẫn gửi tới FastAPI như trước; phép suy luận diễn ra trên máy tính.
+ArcFace tạo vector 512 `float32`; `FACE_MODEL_NAME=arcface-w600k-r50-v1` giữ
+chúng tách khỏi hồ sơ SFace 128 chiều đã lưu. Chỉ nhân viên chưa có hồ sơ
+ArcFace mới cần đăng ký 3–5 ảnh. Mẫu ArcFace đã chuyển sang SQLite vẫn dùng
+được ngay. Ảnh gốc cũ không
+được lưu để tự chuyển đổi hồ sơ. Ngưỡng cosine `0.50` trong `.env` chỉ là giá
+trị bắt đầu; cần đo với ảnh thật của người đã đăng ký và người lạ trước khi
+dùng cho kiểm soát ra vào.
+
+Hai file ONNX được sao chép từ gói `YuNet-ArcFace-Windows-x64` mà người dùng
+cung cấp. File ONNX bị Git bỏ qua, vì vậy khi chuyển máy phải chép kèm chúng.
+Tài liệu 640 epoch, checkpoint, số liệu và biểu đồ của YuNet nằm trong
+[training/README.md](training/README.md).
+Trên thiết bị, một lần bấm nút GPIO39 mở xem camera liên tục trên TFT và tự thử
+nhận diện trong tối đa 30 giây. Kết quả `NO_FACE` hoặc `NOT_RECOGNIZED` hiện
+ngay dưới hình camera rồi tiếp tục chờ;
+khi nhận đúng nhân viên, hệ thống ghi một lượt điểm danh rồi dừng camera.
+Nếu nhân viên đã CHECK_IN và CHECK_OUT trong ngày, TFT vẫn hiện tên kèm
+`DONE TODAY` và server không tạo lượt thứ ba.
+Nút GPIO2 dừng phiên quét và đưa màn hình về trạng thái sẵn sàng.
+
+## Vận hành bản 2.0 ngày 24/12/2026
+
+[Kết quả đo trên ESP32 và máy chủ, các bước còn cần xác minh](docs/REVIEW_2026-12-24.md)
+
+Chạy `.\run-smart-attendance.cmd` từ thư mục `smart-attendance2.0`.
+Sau khi sửa backend, dùng `.\run-smart-attendance.cmd -RestartBackend -NoResetDevice`.
+Launcher ưu tiên cổng USB COM19 và bỏ qua Bluetooth. Khi có nhiều bộ chuyển USB
+và không có COM19, đặt `$env:ESP32_PORT` thành tên cổng USB của board.
+Sau khi reset, launcher đợi heartbeat mới từ thiết bị. Bản tin ONLINE lưu tại
+broker từ phiên trước không xác nhận được bo đang chạy.
+
+Camera và TFT dùng chung một JPEG VGA mỗi lần gửi. Trong lúc đợi phản hồi,
+ảnh xem trước tiếp tục cập nhật. Hai nút GPIO39 và GPIO2 ghi nhận cả lần nhấn
+ngắn. Nếu một ảnh mất hơn 1,5 giây để có kết quả, TFT hiện `WAITING SERVER`.
+Mỗi lần gửi HTTP trong chế độ này chờ tối đa 5 giây. Khi mạng lỗi, bo thử lại
+với cùng mã sự kiện trong giới hạn phiên 30 giây. Nếu TFT hiện `SERVER TIMEOUT`,
+kiểm tra lịch sử trên web trước khi quét lại vì máy chủ có thể đã ghi nhận.
+Chỉ báo thành công sau khi máy chủ xác nhận đã ghi SQLite. Bấm reset không hoàn tác
+một sự kiện đã gửi lên máy chủ.
+
+Log serial `[FACE] upload_ms` đo từ đầu phiên tới lúc bắt đầu gửi,
+`reply_ms` đo lượt gửi và chờ phản hồi gần nhất, `total_ms` tính từ đầu phiên.
+Đối với lượt khớp, `run_logs/fastapi.err.log` có dòng `Face timings` ghi
+thời gian AI, so khớp và xử lý điểm danh bằng mili giây.
+Sau khi kết thúc, `camera_active=false` và `camera_clock_stopped=true` là
+trạng thái nghỉ bình thường. Nếu quét trùng, tên nhân viên có thể được dùng
+lại trong 120 giây sau lần tra cứu. SQLite vẫn kiểm tra quy tắc điểm danh mỗi lượt.
+
+Trang đăng ký yêu cầu chọn nhân viên trước khi lưu ảnh hoặc vân tay.
+Khi đổi nhân viên, trang bỏ các ảnh chưa lưu của người trước.
+
+## Lịch sử các giai đoạn thử nghiệm
+
+Các mục dưới đây ghi lại cấu hình cũ dùng SFace, Google Sheets, Apps Script
+và Node-RED. Dùng hướng dẫn bản 2.0 ở đầu trang để vận hành. Tệp Node-RED
+cũ được lưu riêng tại `Backup/node-red-legacy/`.
 
 ```text
 STAGE_0_STATUS = HARDWARE_VALIDATED
@@ -50,15 +187,14 @@ vượt health/setup/Employee CRUD/Attendance/FaceProfiles integration test ngà
 Giai đoạn 8 đã có driver AS608, credential mapping Apps Script và MQTT. AS608 thật
 trên COM19 đã PASS UART, enrollment
 và nhận dạng; ESP32 cũng đã kết nối Mosquitto qua LAN. Apps Script Stage 8 đã
-deploy thành Version 5 ngày 2026-11-19. Slot 1 đã bind với Employee 9 (Trí),
+deploy thành Version 5 ngày 2026-11-19. Slot 1 đã bind với nhân viên thử nghiệm,
 event MQTT thật đã trả `COMPLETED` và row Google Sheets `source=fingerprint` đã
 được đọc lại đúng. Ngày 2026-11-21, kiến trúc được đổi thành camera chấm công và
 AS608 kiểm soát mở cửa; RC522/RFID vẫn bị hoãn. Source Giai đoạn 9 đã có topic
 `events/access`, action `access.process_fingerprint` và ghi `AccessEvents`, nhưng
 Apps Script Version 6 và lượt AS608 thật đã PASS ngày 2026-11-22. Relay thật vẫn
-chưa kiểm thử. Hai LED thường báo kết quả:
-xanh GPIO47 và đỏ GPIO48; không dùng WS2812 hoặc servo. Relay mặc định tắt cho
-tới khi nguồn, module relay và GPIO được xác nhận.
+chưa kiểm thử. Bản 2.0 dùng GPIO47/48 cho SDA/SCL của PCA9685, LED xanh
+ở CH1 và đỏ ở CH2. Servo SG90 cắm trực tiếp vào CH0. Relay tắt.
 Nút nhấn active-low ở GPIO39 yêu cầu đúng một lượt nhận diện khuôn mặt; firmware
 chống dội 50 ms, yêu cầu thả nút trước lượt tiếp theo và bỏ qua nhấn khi camera bận.
 Camera tắt ngay sau khi xử lý xong; kết quả/LED được giữ 5 giây rồi hai LED tắt và
@@ -72,11 +208,11 @@ MQTT command `capture-face` đã PASS phần cứng với chuỗi `ACCEPTED` r�
 thật cần người vận hành đặt cùng một ngón tay hai lần. Giai đoạn 11 đã bổ sung
 `GET /api/v1/access-events`, Apps Script `access.list`, cài FlowFuse Dashboard 2
 và tạo flow riêng tại `nodered/smart-attendance-flow.json`. Flow đã được nhập
-vào `C:\Users\Admin\.node-red\flows.json` bằng cách hợp nhất, giữ nguyên flow
+vào `%USERPROFILE%\.node-red\flows.json` bằng cách hợp nhất, giữ nguyên flow
 cũ; source Apps Script mới cũng cần tạo
 một deployment version mới trước khi kiểm thử dashboard với dữ liệu thật.
 
-Địa chỉ giao diện demo duy nhất là
+Địa chỉ demo của Giai đoạn 11 trước khi chuyển giao diện sang FastAPI là
 `http://127.0.0.1:1880/dashboard/smart-attendance`. Dashboard đã gom trạng thái
 thiết bị, lịch sử điểm danh, access vân tay và form đăng ký khuôn mặt 3–5 ảnh.
 Trang `/face-test` chỉ giữ làm công cụ kỹ thuật dự phòng.
@@ -101,7 +237,7 @@ ESP32/Web → FastAPI → Apps Script Web App → Google Sheets
                             └─────────────→ Google Drive (tùy chọn, private)
 ```
 
-- FastAPI tiếp tục chạy YuNet/SFace và giữ nguyên REST API.
+- FastAPI chạy YuNet và ArcFace, giữ nguyên REST API.
 - Apps Script xác thực token, dùng `LockService` và ghi worksheet chuẩn hóa.
 - Embedding float32 được mã hóa Base64 trong `FaceProfiles`.
 - Ảnh JPEG enrollment mặc định không lưu; không dùng link Drive công khai.
@@ -117,8 +253,8 @@ thật của 3 người. Xem contract trong `docs/`.
 
 ```dotenv
 STORAGE_BACKEND=google_sheets
-APPS_SCRIPT_URL=https://script.google.com/macros/s/xxx.xxx/exec
-APPS_SCRIPT_TOKEN=xxx.xxx
+APPS_SCRIPT_URL=https://script.google.com/macros/s/YOUR_DEPLOYMENT_ID/exec
+APPS_SCRIPT_TOKEN=YOUR_RANDOM_SECRET_TOKEN
 APPS_SCRIPT_TIMEOUT_SECONDS=10
 STORE_FACE_IMAGES=false
 FACE_CACHE_TTL_SECONDS=300
@@ -162,8 +298,8 @@ Tạo token trên PowerShell từ thư mục dự án:
 
 ```dotenv
 STORAGE_BACKEND=google_sheets
-APPS_SCRIPT_URL=https://script.google.com/macros/s/xxx.xxx/exec
-APPS_SCRIPT_TOKEN=xxx.xxx
+APPS_SCRIPT_URL=https://script.google.com/macros/s/DEPLOYMENT_ID/exec
+APPS_SCRIPT_TOKEN=TOKEN_VUA_TAO
 ```
 
 10. Chạy integration test thật:
@@ -239,11 +375,10 @@ Chạy toàn bộ kiểm thử:
 
 ## Giai đoạn 6 đã hoàn thành — Face AI + Google Sheets
 
-Backend dùng YuNet để phát hiện khuôn mặt và SFace để tạo embedding 128 chiều.
-Ảnh JPEG chỉ được xử lý trong RAM. SFace embedding được chuẩn hóa thành đúng 128
-`float32` little-endian, mã hóa Base64 và lưu trong worksheet `FaceProfiles`;
-không lưu ảnh thô. `Employees.active_face_enrollment_id` chọn batch đang hoạt
-động, còn batch cũ được giữ làm audit.
+Backend dùng YuNet để phát hiện khuôn mặt và ArcFace để tạo vector 512 chiều.
+Các giá trị `float32` little-endian được chuẩn hóa, mã hóa Base64 và lưu trong
+`FaceProfiles`. Mặc định hệ thống không lưu ảnh thô.
+`Employees.active_face_enrollment_id` chọn bộ ảnh đăng ký đang hoạt động.
 
 ### 1. Cài dependency và tải model
 
@@ -251,11 +386,11 @@ Từ thư mục gốc `smart-attendance2.0`:
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -r .\backend\requirements.txt
-.\.venv\Scripts\python.exe -m backend.download_face_models
 ```
 
-Script tải hai model ONNX từ OpenCV Zoo, kiểm tra SHA-256 và đặt chúng trong
-`backend/models/`. Các file model được `.gitignore` bỏ qua.
+Chép hai file ONNX ghi ở đầu tài liệu vào `backend/models/`. Kiểm tra đường dẫn
+trong `.env` theo `.env.example` và đồng bộ góc xoay camera 90° với firmware.
+Lệnh `python -m backend.download_face_models` chỉ tải bộ YuNet và SFace cũ.
 
 ### 2. Chạy API
 
@@ -281,9 +416,8 @@ Trang này cho phép tạo/chọn nhân viên, kéo thả 3–5 ảnh có xem tr
 khi nhận diện và xem lịch sử attendance. Nó chỉ gọi các API hiện có và không
 thay thế Node-RED Dashboard của giai đoạn sau.
 
-Ngưỡng cosine mặc định `0.363` lấy từ mốc LFW của SFace và cấu hình bằng
-`FACE_RECOGNITION_THRESHOLD`. Phải đo lại bằng ảnh thật của nhóm demo trước khi
-chốt ngưỡng; không được đánh giá độ chính xác chỉ từ ảnh mẫu.
+Ngưỡng cosine đang dùng cho ArcFace là `FACE_RECOGNITION_THRESHOLD=0.50`.
+Đo trên nhiều người đã đăng ký và người lạ trước khi điều chỉnh ngưỡng.
 
 ### 3. Chạy test backend, model và Apps Script thật
 
@@ -323,7 +457,7 @@ Kết quả kiểm thử ảnh người thật ngày 2026-11-13:
 - Employee `8` (Phương) đăng ký thành công 3 ảnh; Sheets trả đúng 3 active
   profile. Một ảnh mới được nhận diện đúng và tạo `CHECK_IN` lúc 20:01:54 với
   confidence `1.0`.
-- Employee `9` (Trí) có 3 active profile và đã tạo đủ `CHECK_IN`, `CHECK_OUT`.
+- Nhân viên thử nghiệm có 3 active profile và đã tạo đủ `CHECK_IN`, `CHECK_OUT`.
 - Employee `10` (Luân) có 3 active profile, được nhận diện đúng và đã tạo
   `CHECK_IN`. Đến ngày 2026-11-14 đã xác nhận đủ 3 người demo bằng dữ liệu thật.
 - Một JPEG chứa đồng thời hai khuôn mặt trả đúng HTTP `422`, mã
@@ -352,7 +486,7 @@ Firmware Giai đoạn 7 đã được triển khai và kiểm tra bằng ESP32 t
 `firmware/secrets.py` cần dùng URL của máy tính trong cùng mạng LAN:
 
 ```python
-SERVER_URL = "http://xxx.xxx:8000/api/v1/faces/recognize"
+SERVER_URL = "http://YOUR_PC_IP:8000/api/v1/faces/recognize"
 ```
 
 Giữ backend chính chạy:
@@ -370,18 +504,15 @@ http://127.0.0.1:8000/camera-preview?device=xxx.xxx
 
 Trang này lấy từng JPEG rời qua FastAPI proxy, không dùng video stream. Bấm
 `Xem một ảnh` để kiểm tra ngay hoặc `Căn chỉnh trong 30 giây` để cập nhật gần
-một ảnh mỗi giây. Preview dùng JPEG QVGA `320×240` nhẹ hơn; trước khi nhận diện,
-firmware tự chuyển lại JPEG VGA `640×480`. Một frame chậm được thử lại tối đa ba
-lần thay vì dừng ngay. Nút `Chụp và chấm công` vẫn dùng được khi preview đang
-chạy, nên camera chuyển trực tiếp QVGA → VGA mà không cần tắt/mở lại trước ảnh
-nhận diện.
+một ảnh mỗi giây. Xem trước và nhận diện đều dùng JPEG VGA `640×480`.
+Nút `Chụp và chấm công` dùng một ảnh mới và giữ nguyên độ phân giải cảm biến.
 FastAPI chỉ nhận frame trong RAM và không ghi ảnh preview
 ra ổ đĩa, Google Drive hay Google Sheets. ESP32 phải đang chạy device server ở
 cổng `8080`; trình duyệt không gọi chéo trực tiếp sang IP của bo.
 
 Device server giới hạn `writer.drain()` bằng `DEVICE_WRITE_TIMEOUT_MS=5000` để
 client ngắt kết nối không giữ khóa camera vô hạn. Proxy dùng timeout ngắn cho
-snapshot và timeout riêng 45 giây cho nhận diện vì YuNet/SFace và Apps Script
+snapshot và timeout riêng 45 giây cho nhận diện vì YuNet/ArcFace và Apps Script
 có thể cần lâu hơn một lần chụp preview.
 
 Snapshot proxy tái sử dụng một HTTP/1.1 keep-alive connection tối đa 64 request
@@ -401,8 +532,8 @@ OV5640. Cảm biến có thể vẫn hơi ấm dù XCLK đã dừng; muốn tắ
 bo nối được chân PWDN thật hoặc thêm mạch công tắc nguồn phù hợp, không tự gán
 một GPIO chưa được xác nhận vào `CAMERA_PWDN_PIN`.
 
-Trong lúc bắt đầu preview, FastAPI prewarm YuNet/SFace và active profiles ở tác
-vụ nền. Recognition không gọi riêng `attendance.find_by_event_id` và
+Khi khởi động, FastAPI chạy thử YuNet và ArcFace rồi nạp các hồ sơ đang hoạt
+động ở nền. Recognition không gọi riêng `attendance.find_by_event_id` và
 `devices.get` nữa vì `attendance.process` đã kiểm tra replay + trạng thái thiết
 bị dưới `ScriptLock`; replay gần nhất vẫn được cache bounded trong RAM. Nhờ đó
 mỗi lần chấm công giảm hai round-trip tới Apps Script mà không bỏ kiểm tra tại
@@ -437,7 +568,7 @@ Kết quả phần cứng thật ngày 2026-11-14:
   mặt trọn vẹn.
 - ESP32 kết nối Wi-Fi, OV5640 chụp JPEG VGA 14.533 byte hợp lệ và gửi multipart
   tới FastAPI thành công ngay lần đầu.
-- FastAPI nhận diện đúng Employee `9` (`Trí`), tạo `CHECK_IN` với confidence
+- FastAPI nhận diện đúng nhân viên thử nghiệm, tạo `CHECK_IN` với confidence
   `0.61294808` và trả `[RESULT] STAGE7_HTTP=PASS`.
 - `event_id` `5a6bc65d-39ed-4a71-bed5-3d842c2ee163` được đọc lại trực tiếp từ
   Google Sheets qua Apps Script với đúng thiết bị `esp32-s3-cam-01`, nguồn
@@ -500,7 +631,7 @@ sử; runtime hiện tại đã được Giai đoạn 9 đổi sang fingerprint 
 
 Kết quả đóng Stage 8:
 
-- Bind `(esp32-s3-cam-01, finger_id=1)` với Employee `9`, mã `NV01`, Trí.
+- Bind `(esp32-s3-cam-01, finger_id=1)` với nhân viên thử nghiệm.
 - AS608 thật trả `finger_id=1`, confidence `196`.
 - MQTT event `142b4ff5-7f49-4cd1-83ee-95bfb76804bc` nhận response `COMPLETED`.
 - Google Sheets đọc lại đúng `source=fingerprint`, `CHECK_IN`, confidence rỗng,
@@ -603,13 +734,13 @@ RC522 không nằm trong runtime và chỉ được xem xét lại sau khi hệ 
 
 Relay được thiết kế fail-secure: `DOOR_RELAY_ENABLED=False` và
 `DOOR_RELAY_PIN=None` theo mặc định. Vì chưa xác nhận module relay, nguồn khóa và
-chân GPIO nên hiện tại kết quả chỉ hiển thị trên TFT/hai LED, chưa tác động cửa
-thật. Không nối tải khóa điện trực tiếp vào GPIO ESP32 và không dùng servo.
+chân GPIO nên chưa dùng khóa thật. Khi AS608 được cấp quyền, SG90 ở CH0
+mở về 0° trong 3 giây rồi đóng về 90°. Quét mặt chỉ ghi điểm danh.
 
 Nút quét mặt nối giữa GPIO39 và GND, dùng điện trở kéo lên nội bộ. Không nối nút
 trực tiếp với 3.3V và không cần điện trở kéo ngoài. Khi bấm nút, TFT hiển thị
-ba frame QVGA liên tiếp phủ toàn màn 320×240 để người dùng căn mặt; sau đó
-camera chuyển sang VGA, giữ ảnh nhận diện trên màn trong lúc chờ kết quả.
+hình live trong vùng 224×168 và giữ phần chữ cố định. JPEG VGA đầu tiên sau
+khi camera ổn định được dùng ngay cho lượt nhận diện đầu.
 Test cục bộ không tạo attendance trên COM19 đã trả `TFT_LIVE_PREVIEW=PASS` ngày
 2026-11-21; driver tương thích cả decoder `decode()` v0.5.0 trên bo và
 `decode_into()` của phiên bản mới.
@@ -717,7 +848,7 @@ ipconfig
 ```
 
 Lấy `IPv4 Address` của adapter Wi-Fi đang cùng mạng với ESP32, ví dụ
-`xxx.xxx`. Không dùng `127.0.0.1` trong cấu hình ESP32.
+`192.168.1.20`. Không dùng `127.0.0.1` trong cấu hình ESP32.
 
 ## 4. Tạo file secrets cục bộ
 
@@ -761,8 +892,7 @@ Firmware tiếp tục dùng binary camera đã được kiểm chứng, không y
 WSL hoặc custom build. Giai đoạn 7 đã thêm luồng camera → HTTP → FastAPI; Stage
 8 đã thêm AS608/MQTT và Apps Script fingerprint. TFT ILI9341 đã được bật trên bo
 thật và vượt cổng ổn định 10 phút. Stage 9 đổi AS608 sang access và tiếp tục hoãn
-RC522; firmware không chứa driver hoặc vòng lặp RFID. GPIO47/48 điều khiển hai LED
-thường xanh/đỏ; không dùng WS2812 hoặc servo.
+RC522. GPIO47/48 là bus I2C cho PCA9685, dùng CH0/1/2 cho servo và hai LED.
 
 ## 7. Upload file lên ESP32
 

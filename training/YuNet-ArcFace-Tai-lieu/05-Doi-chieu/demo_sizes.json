@@ -1,0 +1,54 @@
+{
+  "sha256": "137c2d46b71b8efa7ff520f60ae67dbdf7eaf3fab05155682d6f2acf5f477271",
+  "images": 3226,
+  "score": 0.7,
+  "IoU": 0.5,
+  "easy": {
+    "true_positives": 6297,
+    "false_positives": 1188,
+    "missed": 914,
+    "precision": 0.8412825651302606,
+    "recall": 0.873249202607128
+  },
+  "medium": {
+    "true_positives": 10900,
+    "false_positives": 1188,
+    "missed": 2419,
+    "precision": 0.9017207147584381,
+    "recall": 0.8183797582401081
+  },
+  "hard": {
+    "true_positives": 17205,
+    "false_positives": 1188,
+    "missed": 14753,
+    "precision": 0.9354102104061328,
+    "recall": 0.5383628512422555
+  },
+  "hard_size": {
+    "<10": {
+      "targets": 12926,
+      "detected": 2602,
+      "recall": 0.20129970601887667
+    },
+    "10-15": {
+      "targets": 7102,
+      "detected": 4489,
+      "recall": 0.6320754716981132
+    },
+    "16-31": {
+      "targets": 7304,
+      "detected": 5934,
+      "recall": 0.8124315443592552
+    },
+    "32-63": {
+      "targets": 3199,
+      "detected": 2872,
+      "recall": 0.8977805564238824
+    },
+    "64+": {
+      "targets": 1427,
+      "detected": 1308,
+      "recall": 0.9166082690960056
+    }
+  }
+}

@@ -75,6 +75,13 @@ def _read_choice(name: str, default: str, choices: set[str]) -> str:
     return value
 
 
+def _read_rotation_deg(name: str, default: int) -> int:
+    value = _read_int(name, default, minimum=0, maximum=270)
+    if value not in {0, 90, 180, 270}:
+        raise ValueError(f"{name} must be one of: 0, 90, 180, 270")
+    return value
+
+
 @dataclass(frozen=True, slots=True)
 class Settings:
     """Validated runtime configuration used by the backend."""
@@ -84,6 +91,7 @@ class Settings:
     app_port: int
     app_timezone: str
     storage_backend: str
+    sqlite_path: Path
     apps_script_url: str
     apps_script_token: str = field(repr=False)
     apps_script_timeout_seconds: int
@@ -100,6 +108,7 @@ class Settings:
     mqtt_worker_count: int
     face_detector_model: Path
     face_recognizer_model: Path
+    face_recognizer_kind: str
     face_model_name: str
     face_detection_threshold: float
     face_recognition_threshold: float
@@ -109,6 +118,7 @@ class Settings:
     device_http_port: int
     device_http_timeout_seconds: int
     device_recognize_timeout_seconds: int
+    camera_device_rotation_deg: int
 
     @classmethod
     def from_environment(cls) -> "Settings":
@@ -123,9 +133,10 @@ class Settings:
             ),
             storage_backend=_read_choice(
                 "STORAGE_BACKEND",
-                "google_sheets",
-                {"google_sheets"},
+                "sqlite",
+                {"google_sheets", "sqlite"},
             ),
+            sqlite_path=_read_path("SQLITE_PATH", "data/smart-attendance.sqlite3"),
             apps_script_url=os.getenv("APPS_SCRIPT_URL", "").strip(),
             apps_script_token=os.getenv("APPS_SCRIPT_TOKEN", ""),
             apps_script_timeout_seconds=_read_int(
@@ -158,6 +169,9 @@ class Settings:
             face_recognizer_model=_read_path(
                 "FACE_RECOGNIZER_MODEL",
                 "backend/models/face_recognition_sface_2021dec.onnx",
+            ),
+            face_recognizer_kind=_read_choice(
+                "FACE_RECOGNIZER_KIND", "sface", {"sface", "arcface"}
             ),
             face_model_name=(
                 os.getenv("FACE_MODEL_NAME", "opencv-sface-2021dec").strip()
@@ -211,6 +225,10 @@ class Settings:
                 minimum=10,
                 maximum=120,
             ),
+            camera_device_rotation_deg=_read_rotation_deg(
+                "CAMERA_DEVICE_ROTATION_DEG",
+                0,
+            ),
         )
 
     def validate_apps_script_credentials(self) -> None:
@@ -233,8 +251,11 @@ class Settings:
             )
 
     def validate_selected_storage(self) -> None:
-        """Validate the only supported persistence backend."""
-        self.validate_apps_script_credentials()
+        """Only the remote adapter needs Google credentials."""
+        if self.storage_backend == "google_sheets":
+            self.validate_apps_script_credentials()
+        elif self.sqlite_path.is_dir():
+            raise ValueError("SQLITE_PATH must identify a database file")
 
 
 @lru_cache(maxsize=1)

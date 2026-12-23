@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 import struct
 import sys
+from types import ModuleType
 import unittest
 from unittest.mock import Mock, patch
 from uuid import uuid4
@@ -20,6 +21,7 @@ from backend.mqtt_service import (
     handle_status_message,
 )
 from backend.schemas import FingerprintAccessEvent, FingerprintCredentialBind
+from backend.sheets_repository import SheetsRepositoryConnectionError
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -40,6 +42,8 @@ def load_firmware_module(module_name: str, filename: str):
 
 fingerprint = load_firmware_module("stage8_fingerprint", "fingerprint.py")
 device_mqtt = load_firmware_module("stage8_mqtt", "mqtt_client.py")
+with patch.dict(sys.modules, {"secrets": ModuleType("secrets")}):
+    device_main = load_firmware_module("stage8_main", "main.py")
 
 
 def ack_packet(payload: bytes, *, address: int = fingerprint.DEFAULT_ADDRESS) -> bytes:
@@ -72,7 +76,7 @@ class FakeAS608Uart:
         self.writes = []
         self.bad_checksum = bad_checksum
         self.image_statuses = list(image_statuses or [])
-        self.template_slots = set(template_slots or [])
+        self.template_slots = {1, 2} if template_slots is None else set(template_slots)
 
     def any(self):
         return len(self.buffer)
@@ -103,7 +107,7 @@ class FakeAS608Uart:
                 6,
             )
         elif command == fingerprint.COMMAND_TEMPLATE_COUNT:
-            reply = bytes((fingerprint.STATUS_OK, 0, 2))
+            reply = struct.pack(">BH", fingerprint.STATUS_OK, len(self.template_slots))
         elif command == fingerprint.COMMAND_GET_IMAGE:
             status = (
                 self.image_statuses.pop(0)
@@ -111,10 +115,12 @@ class FakeAS608Uart:
                 else fingerprint.STATUS_OK
             )
             reply = bytes((status,))
+        elif command == fingerprint.COMMAND_STORE_MODEL:
+            self.template_slots.add(int.from_bytes(packet[11:13], "big"))
+            reply = bytes((fingerprint.STATUS_OK,))
         elif command in (
             fingerprint.COMMAND_IMAGE_TO_TEMPLATE,
             fingerprint.COMMAND_CREATE_MODEL,
-            fingerprint.COMMAND_STORE_MODEL,
             fingerprint.COMMAND_SET_SYSTEM_PARAMETERS,
         ):
             reply = bytes((fingerprint.STATUS_OK,))
@@ -242,6 +248,53 @@ class Stage8AS608Tests(unittest.TestCase):
         with self.assertRaisesRegex(fingerprint.AS608ProtocolError, "checksum"):
             sensor.initialize(boot_delay_ms=0)
 
+    def test_uart_read_error_is_recoverable_on_the_next_scan(self) -> None:
+        uart = FakeAS608Uart()
+        sensor = fingerprint.AS608Sensor(uart=uart)
+        with patch.object(uart, "read", side_effect=OSError(259)):
+            with self.assertRaisesRegex(fingerprint.AS608Error, "259"):
+                sensor.scan_once()
+        self.assertEqual(7, sensor.scan_once()["finger_id"])
+
+    def test_held_finger_never_generates_a_second_match_until_observed_release(self):
+        uart = FakeAS608Uart(image_statuses=[fingerprint.STATUS_OK] * 30 + [
+            fingerprint.STATUS_NO_FINGER, fingerprint.STATUS_OK
+        ])
+        sensor = fingerprint.AS608Sensor(uart=uart)
+        self.assertTrue(sensor.scan_once()["matched"])
+        for _ in range(29):
+            self.assertIsNone(sensor.scan_once())
+        self.assertEqual(1, sum(p[9] == fingerprint.COMMAND_SEARCH for p in uart.writes))
+        self.assertIsNone(sensor.scan_once())
+        self.assertTrue(sensor.scan_once()["matched"])
+
+    def test_enrollment_finger_does_not_trigger_door_access(self):
+        uart = FakeAS608Uart(image_statuses=[
+            fingerprint.STATUS_OK, fingerprint.STATUS_NO_FINGER, fingerprint.STATUS_OK
+        ])
+        sensor = fingerprint.AS608Sensor(uart=uart)
+        sensor.store_model(55)
+        self.assertIsNone(sensor.scan_once())
+        self.assertIsNone(sensor.scan_once())
+        self.assertTrue(sensor.scan_once()["matched"])
+
+    def test_noisy_uart_cannot_keep_the_scan_loop_in_input_flush(self) -> None:
+        uart = FakeAS608Uart()
+        uart.buffer.extend(b"x" * 120)
+        sensor = fingerprint.AS608Sensor(uart=uart, timeout_ms=100)
+        with patch.object(fingerprint, "_ticks_ms", side_effect=[0, 40, 80, 120]):
+            with self.assertRaises(fingerprint.AS608TimeoutError):
+                sensor.get_image()
+        self.assertFalse(uart.writes)
+
+    def test_slow_fragmented_ack_shares_one_command_deadline(self) -> None:
+        sensor = fingerprint.AS608Sensor(uart=FakeAS608Uart(), timeout_ms=100)
+        # Header, status and checksum arrive individually within 100 ms,
+        # but the complete response is late.
+        with patch.object(fingerprint, "_ticks_ms", side_effect=[0, 20, 40, 60, 80, 110]):
+            with self.assertRaises(fingerprint.AS608TimeoutError):
+                sensor.scan_once()
+
     def test_enrollment_captures_two_samples_then_stores_requested_slot(self) -> None:
         uart = FakeAS608Uart(
             image_statuses=[
@@ -265,6 +318,63 @@ class Stage8AS608Tests(unittest.TestCase):
             bytes((fingerprint.COMMAND_STORE_MODEL, 1, 0, 7)),
             store_packet[9:-2],
         )
+        self.assertEqual({1, 2, 7}, uart.template_slots)
+        self.assertEqual(3, sensor.template_count)
+
+    def test_mqtt_enrollment_rejects_occupied_slots_before_capturing(self):
+        for slot in (0, 7, 8, 255, 256, 999):
+            with self.subTest(slot=slot):
+                uart = FakeAS608Uart(template_slots={slot})
+                sensor = fingerprint.AS608Sensor(uart=uart)
+                with self.assertRaisesRegex(fingerprint.AS608Error, "already used"):
+                    asyncio.run(device_main._enroll_fingerprint_async(sensor, slot))
+                commands = [packet[9] for packet in uart.writes]
+                self.assertNotIn(fingerprint.COMMAND_GET_IMAGE, commands)
+                self.assertNotIn(fingerprint.COMMAND_STORE_MODEL, commands)
+
+    def test_slot_is_rechecked_immediately_before_store(self):
+        uart = FakeAS608Uart(template_slots={256})
+        sensor = fingerprint.AS608Sensor(uart=uart)
+        self.assertEqual(257, sensor.require_free_slot(257))
+        uart.template_slots.add(257)
+        with self.assertRaisesRegex(fingerprint.AS608Error, "already used"):
+            sensor.store_model(257)
+        self.assertNotIn(fingerprint.COMMAND_STORE_MODEL, [p[9] for p in uart.writes])
+
+    def test_mqtt_enrollment_preserves_requested_high_slot(self):
+        uart = FakeAS608Uart(
+            image_statuses=[fingerprint.STATUS_OK, fingerprint.STATUS_NO_FINGER, fingerprint.STATUS_OK],
+            template_slots={0, 1, 255, 257},
+        )
+        sensor = fingerprint.AS608Sensor(uart=uart)
+        with patch.object(device_main, "_tft_call"):
+            self.assertEqual(256, asyncio.run(device_main._enroll_fingerprint_async(sensor, 256)))
+        self.assertEqual({0, 1, 255, 256, 257}, uart.template_slots)
+        self.assertEqual([0, 1, 255, 256, 257], sensor.read_templates())
+
+    def test_invalid_page_or_count_prevents_store(self):
+        # The intended slot is in page zero. Even a damaged last page must
+        # invalidate the index and stop the write.
+        for invalid in ("short", "extra", "count", "unsupported"):
+            with self.subTest(invalid=invalid):
+                uart = FakeAS608Uart()
+                sensor = fingerprint.AS608Sensor(uart=uart)
+                command = sensor._command
+
+                def damaged_reply(payload):
+                    if payload == bytes((fingerprint.COMMAND_READ_TEMPLATE_INDEX, 3)):
+                        if invalid == "unsupported":
+                            return bytes((fingerprint.STATUS_PACKET_ERROR,))
+                        if invalid in ("short", "extra"):
+                            return bytes(32 if invalid == "short" else 34)
+                    if invalid == "count" and payload[0] == fingerprint.COMMAND_TEMPLATE_COUNT:
+                        return bytes((fingerprint.STATUS_OK, 0, 3))
+                    return command(payload)
+
+                with patch.object(sensor, "_command", side_effect=damaged_reply):
+                    with self.assertRaises(fingerprint.AS608Error):
+                        sensor.store_model(5)
+                self.assertNotIn(fingerprint.COMMAND_STORE_MODEL, [p[9] for p in uart.writes])
 
     def test_template_bitmap_finds_a_free_slot_without_reading_biometrics(self) -> None:
         uart = FakeAS608Uart(template_slots={1, 2, 7, 256, 299})
@@ -353,6 +463,52 @@ class Stage8DeviceMqttTests(unittest.TestCase):
         )
         asyncio.run(client.connect_async(timeout_ms=1))
         self.assertTrue(client._connected)
+
+    def test_concurrent_reconnect_and_access_share_one_mqtt_session(self) -> None:
+        client = device_mqtt.DeviceMqttClient(
+            device_id="esp32-s3-cam-01", host="unreachable.invalid"
+        )
+        transport = FakeUmqttClient()
+
+        async def probe(_timeout):
+            await asyncio.sleep(0)
+
+        async def reconnect_and_scan():
+            await asyncio.gather(
+                client.connect_async(),
+                client.publish_fingerprint_access_event(7, str(uuid4()), str(uuid4()), 12),
+            )
+
+        with (
+            patch.object(client, "_probe_broker", side_effect=probe) as broker,
+            patch.object(client, "_new_client", return_value=transport) as factory,
+        ):
+            asyncio.run(reconnect_and_scan())
+        broker.assert_awaited_once()
+        factory.assert_called_once()
+        self.assertEqual(
+            [client.status_topic, client.access_topic],
+            [message[0] for message in transport.published],
+        )
+
+    def test_failed_heartbeat_releases_connection_before_retry(self) -> None:
+        failed = Mock()
+        failed.publish.side_effect = OSError("lost broker")
+        failed.disconnect.side_effect = OSError("socket write failed")
+        client = device_mqtt.DeviceMqttClient(
+            device_id="esp32-s3-cam-01", host="unreachable.invalid",
+            client_factory=Mock(side_effect=[failed, FakeUmqttClient()]),
+        )
+
+        async def retry():
+            with self.assertRaisesRegex(OSError, "lost broker"):
+                await client.connect_async()
+            self.assertFalse(client.is_connected())
+            failed.sock.close.assert_called_once()
+            await client.connect_async()
+            self.assertTrue(client.is_connected())
+
+        asyncio.run(retry())
 
     def test_backend_validates_device_heartbeat(self) -> None:
         payload = {
@@ -478,6 +634,44 @@ class Stage8BackendTests(unittest.TestCase):
             device_id="esp32-s3-cam-01",
             finger_id=7,
         )
+
+    def test_access_retries_transient_storage_failure_with_same_event_id(self) -> None:
+        payload, event_id, _correlation_id = mqtt_event()
+        repository = Mock()
+        repository.process_fingerprint_access.side_effect = [
+            SheetsRepositoryConnectionError("Apps Script returned HTTP 503"),
+            access_result(event_id),
+        ]
+        with (
+            patch("backend.fingerprint_service._repository", return_value=repository),
+            patch("backend.fingerprint_service.time.sleep") as sleep,
+        ):
+            result = fingerprint_service.process_fingerprint_access(
+                FingerprintAccessEvent.model_validate(payload)
+            )
+        self.assertEqual("GRANTED", result["access_result"])
+        self.assertEqual(2, repository.process_fingerprint_access.call_count)
+        self.assertEqual(
+            repository.process_fingerprint_access.call_args_list[0],
+            repository.process_fingerprint_access.call_args_list[1],
+        )
+        sleep.assert_called_once_with(0.5)
+
+    def test_access_stays_unavailable_after_bounded_retry(self) -> None:
+        payload, _event_id, _correlation_id = mqtt_event()
+        repository = Mock()
+        repository.process_fingerprint_access.side_effect = (
+            SheetsRepositoryConnectionError("Apps Script timed out")
+        )
+        with (
+            patch("backend.fingerprint_service._repository", return_value=repository),
+            patch("backend.fingerprint_service.time.sleep"),
+        ):
+            with self.assertRaises(fingerprint_service.FingerprintStorageUnavailableError):
+                fingerprint_service.process_fingerprint_access(
+                    FingerprintAccessEvent.model_validate(payload)
+                )
+        self.assertEqual(2, repository.process_fingerprint_access.call_count)
 
     def test_binding_delegates_to_apps_script_repository(self) -> None:
         credential_id = str(uuid4())

@@ -209,7 +209,7 @@
           <h2>Điều khiển</h2>
           <p class="card-intro">Máy tính và ESP32 phải cùng mạng Wi‑Fi.</p>
           <label for="device-address">Địa chỉ IP của ESP32</label>
-          <input id="device-address" inputmode="decimal" autocomplete="off" placeholder="VD: xxx.xxx">
+          <input id="device-address" inputmode="decimal" autocomplete="off" placeholder="Địa chỉ IPv4 của ESP32">
         </div>
 
         <div class="button-stack">
@@ -272,7 +272,7 @@
       const parsed = new URL(value);
       if (parsed.protocol !== "http:") throw new Error("ESP32 preview chỉ dùng HTTP trong mạng LAN.");
       if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(parsed.hostname)) {
-        throw new Error("Hãy nhập địa chỉ IPv4 của ESP32, ví dụ xxx.xxx.");
+        throw new Error("Hãy nhập địa chỉ IPv4 của ESP32.");
       }
       return parsed.hostname;
     }
@@ -415,7 +415,7 @@
 
     async function startPreview() {
       if (!state.connected || state.previewing) return;
-      showResult("Đang bật camera QVGA…", "loading");
+      showResult("Đang bật camera VGA…", "loading");
       try {
         await setDevicePreview(true);
         state.previewing = true;
